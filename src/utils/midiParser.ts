@@ -1,5 +1,11 @@
 import { Midi } from '@tonejs/midi';
-import type { InstrumentPreset, ParsedNote, ParsedSong, ParsedTrack } from '../types/music';
+import type {
+  InstrumentPreset,
+  ParsedNote,
+  ParsedSong,
+  ParsedTrack,
+  TrackRole,
+} from '../types/music';
 import { midiToRuName } from './notes';
 
 export function detectRecommendedPreset(opts: {
@@ -10,12 +16,13 @@ export function detectRecommendedPreset(opts: {
   programNumber: number;
   minMidi: number;
   maxMidi: number;
+  role: TrackRole;
 }): InstrumentPreset {
+  if (opts.role === 'bass') return 'bass';
+
   const combined = `${opts.trackName} ${opts.instrumentName} ${opts.instrumentFamily} ${opts.songTitle}`.toLowerCase();
   const prog = opts.programNumber;
-  const avgMidi = (opts.minMidi + opts.maxMidi) / 2;
 
-  // 1. Явные совпадения по названию или GM-семейству
   if (/бас|bass|sub/i.test(combined) || (prog >= 32 && prog <= 39)) {
     return 'bass';
   }
@@ -25,23 +32,70 @@ export function detectRecommendedPreset(opts: {
   if (/pad|пэд|string|choir|atmosphere|warm|ambient/i.test(combined) || (prog >= 88 && prog <= 95)) {
     return 'pad';
   }
-  if (/epiano|e-piano|rhodes|wurli|electric piano|электропиан|clav|celesta|marimba|vibraphone/i.test(combined) || (prog >= 4 && prog <= 7)) {
+  if (
+    /epiano|e-piano|rhodes|wurli|electric piano|электропиан|lofi|lo-fi|chill|clav|vibraphone/i.test(
+      combined
+    ) ||
+    (prog >= 4 && prog <= 7)
+  ) {
     return 'epiano';
   }
-  if (/synth|синт|lead|80s|riff|saw|square|arp|arpeggio|chords|pluck/i.test(combined) || (prog >= 80 && prog <= 87)) {
+  if (
+    /synth|синт|lead|80s|riff|saw|square|pluck/i.test(combined) ||
+    (prog >= 80 && prog <= 87)
+  ) {
     return 'synth';
   }
   if (/piano|пианин|grand|acoustic|harpsi/i.test(combined) || (prog >= 0 && prog <= 3)) {
     return 'piano';
   }
 
-  // 2. Фолбэк по регистру нот
-  if (avgMidi < 50 && opts.maxMidi <= 60) {
+  return 'piano';
+}
+
+function detectTrackRole(opts: {
+  isDrum: boolean;
+  rawName: string;
+  instName: string;
+  instFamily: string;
+  programNumber: number;
+  notes: ParsedNote[];
+}): TrackRole {
+  if (opts.isDrum) return 'drums';
+
+  const text = `${opts.rawName} ${opts.instName} ${opts.instFamily}`.toLowerCase();
+  const avgMidi =
+    opts.notes.reduce((sum, n) => sum + n.midi, 0) / Math.max(1, opts.notes.length);
+
+  if (/бас|bass|sub/i.test(text) || (opts.programNumber >= 32 && opts.programNumber <= 39)) {
+    return 'bass';
+  }
+  if (avgMidi < 51 && opts.notes.every((n) => n.midi <= 64)) {
     return 'bass';
   }
 
-  return 'piano';
+  // Проверяем полифонию (аккордовая ли дорожка)
+  let simultaneousCount = 0;
+  for (let i = 1; i < opts.notes.length; i++) {
+    if (Math.abs(opts.notes[i].time - opts.notes[i - 1].time) < 0.03) {
+      simultaneousCount++;
+    }
+  }
+  const polyRatio = simultaneousCount / Math.max(1, opts.notes.length);
+
+  if (/аккорд|chord|pad|comp|accomp/i.test(text) || polyRatio >= 0.35) {
+    return 'chords';
+  }
+
+  return 'melody';
 }
+
+const ROLE_LABELS: Record<TrackRole, string> = {
+  melody: 'Мелодия',
+  bass: 'Бас',
+  chords: 'Аккорды',
+  drums: 'Ударные',
+};
 
 export function parseMidiArrayBuffer(buffer: ArrayBuffer, fallbackTitle: string): ParsedSong {
   const midi = new Midi(buffer);
@@ -59,7 +113,7 @@ export function parseMidiArrayBuffer(buffer: ArrayBuffer, fallbackTitle: string)
   const secondsPerBeat = (60 / bpm) * (4 / beatUnit);
 
   const songTitle = midi.name?.trim() || fallbackTitle;
-  const tracks: ParsedTrack[] = [];
+  const rawTracks: ParsedTrack[] = [];
 
   midi.tracks.forEach((track, idx) => {
     if (track.notes.length === 0) return;
@@ -90,21 +144,31 @@ export function parseMidiArrayBuffer(buffer: ArrayBuffer, fallbackTitle: string)
     const instName = track.instrument?.name?.trim() || 'Instrument';
     const instFamily = track.instrument?.family?.trim() || '';
     const programNumber = typeof track.instrument?.number === 'number' ? track.instrument.number : 0;
-    const label = rawName || (isDrum ? 'Ударные' : `${instName} #${tracks.length + 1}`);
+
+    const role = detectTrackRole({
+      isDrum,
+      rawName,
+      instName,
+      instFamily,
+      programNumber,
+      notes,
+    });
 
     const recommendedPreset = detectRecommendedPreset({
-      trackName: label,
+      trackName: rawName,
       songTitle,
       instrumentName: instName,
       instrumentFamily: instFamily,
       programNumber,
       minMidi,
       maxMidi,
+      role,
     });
 
-    tracks.push({
+    rawTracks.push({
       index: idx,
-      name: label,
+      name: ROLE_LABELS[role],
+      role,
       instrument: instName,
       instrumentFamily: instFamily,
       programNumber,
@@ -115,6 +179,17 @@ export function parseMidiArrayBuffer(buffer: ArrayBuffer, fallbackTitle: string)
       isDrum,
       notes,
     });
+  });
+
+  // Если несколько дорожек с одной ролью — аккуратно нумеруем: «Мелодия 1», «Мелодия 2»
+  const roleTotals: Record<TrackRole, number> = { melody: 0, bass: 0, chords: 0, drums: 0 };
+  for (const t of rawTracks) roleTotals[t.role]++;
+  const roleSeen: Record<TrackRole, number> = { melody: 0, bass: 0, chords: 0, drums: 0 };
+  const tracks = rawTracks.map((t) => {
+    roleSeen[t.role]++;
+    const cleanName =
+      roleTotals[t.role] > 1 ? `${ROLE_LABELS[t.role]} ${roleSeen[t.role]}` : ROLE_LABELS[t.role];
+    return { ...t, name: cleanName };
   });
 
   const duration = Math.max(

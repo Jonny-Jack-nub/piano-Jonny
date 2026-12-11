@@ -4,6 +4,10 @@ export type InstrumentPreset = 'piano' | 'epiano' | 'bass' | 'synth' | 'organ' |
 
 export type SoundParamKey = 'cutoff' | 'resonance' | 'reverb' | 'release';
 
+export type LearnTargetKey = SoundParamKey | 'playToggle';
+
+export type DrumPatternId = 'lofi' | 'house' | 'funk' | 'rock';
+
 export interface SoundParams {
   cutoff: number; // 200..16000 Hz
   resonance: number; // 0.5..14 Q
@@ -11,7 +15,13 @@ export interface SoundParams {
   release: number; // 0.08..2.5 sec
 }
 
-export type MidiCcMapping = Record<SoundParamKey, number>;
+export interface MidiCcMapping {
+  cutoff: number;
+  resonance: number;
+  reverb: number;
+  release: number;
+  playToggle: number;
+}
 
 export interface ParsedNote {
   id: string;
@@ -24,9 +34,12 @@ export interface ParsedNote {
   name: string;
 }
 
+export type TrackRole = 'melody' | 'bass' | 'chords' | 'drums';
+
 export interface ParsedTrack {
   index: number;
   name: string;
+  role: TrackRole;
   instrument: string;
   instrumentFamily: string;
   programNumber: number;

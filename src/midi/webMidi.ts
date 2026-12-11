@@ -8,6 +8,8 @@ export interface MidiCallbacks {
   onNoteOn: (midi: number, rawVelocity: number) => void;
   onNoteOff: (midi: number) => void;
   onControlChange?: (cc: number, value: number) => void;
+  onPitchBend?: (normalized: number) => void; // -1 .. +1
+  onModWheel?: (normalized: number) => void; // 0 .. 1
   onAllNotesOff?: () => void;
   onDevicesChanged: (devices: MidiDeviceInfo[], selectedId: string | null) => void;
 }
@@ -54,7 +56,6 @@ class WebMidiManager {
       });
     });
 
-    // Автоматически выбираем Launchkey (предпочитаем основной MIDI порт, а не DAW)
     if (!this.selectedInputId || !devices.some((d) => d.id === this.selectedInputId)) {
       const launchkeyMidi = devices.find(
         (d) => /launchkey|novation/i.test(d.name) && !/daw/i.test(d.name)
@@ -95,12 +96,19 @@ class WebMidiManager {
     } else if (status === 0x80 || (status === 0x90 && data2 === 0)) {
       this.callbacks.onNoteOff(data1);
     } else if (status === 0xb0) {
-      // CC 120 = All Sound Off, CC 123 = All Notes Off
       if (data1 === 120 || data1 === 123) {
         this.callbacks.onAllNotesOff?.();
+      } else if (data1 === 1) {
+        // Mod Wheel (полоска Mod на Launchkey)
+        this.callbacks.onModWheel?.(data2 / 127);
       } else {
         this.callbacks.onControlChange?.(data1, data2);
       }
+    } else if (status === 0xe0) {
+      // Pitch Bend (14-bit: 0..16383, центр 8192)
+      const value14 = (data2 << 7) | data1;
+      const norm = (value14 - 8192) / 8192;
+      this.callbacks.onPitchBend?.(Math.max(-1, Math.min(1, norm)));
     }
   }
 }
