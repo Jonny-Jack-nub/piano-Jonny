@@ -180,6 +180,9 @@ export default function App() {
   const [userVolume, setUserVolume] = useState<number>(0.9);
   const [bgVolume, setBgVolume] = useState<number>(0.5);
   const [showLabels, setShowLabels] = useState<boolean>(true);
+  const [showPcKeys, setShowPcKeys] = useState<boolean>(false);
+  const pcKeysTouchedRef = useRef<boolean>(false);
+  const [dismissRotateHint, setDismissRotateHint] = useState<boolean>(false);
   const [showAudioPanel, setShowAudioPanel] = useState<boolean>(false);
 
   const [ccMapping, setCcMapping] = useState<MidiCcMapping>(() => loadCcMapping());
@@ -578,7 +581,7 @@ export default function App() {
 
   const fetchMidiList = useCallback(async () => {
     try {
-      const res = await fetch('/api/midi-list');
+      const res = await fetch('./midi-list.json');
       if (!res.ok) return;
       const data = (await res.json()) as { files: MidiFileItem[] };
       setMidiFiles(data.files || []);
@@ -589,7 +592,7 @@ export default function App() {
         loadSongFromBuffer(buf, first.name, first.filename);
       }
     } catch {
-      // ignore if static build
+      // ignore
     }
   }, [loadSongFromBuffer]);
 
@@ -945,10 +948,16 @@ export default function App() {
         onDevicesChanged: (devices, selId) => {
           setMidiDevices(devices);
           setSelectedDeviceId(selId);
+          if (!pcKeysTouchedRef.current) {
+            setShowPcKeys(devices.length === 0);
+          }
         },
       })
       .then((res) => {
-        if (!res.supported && res.error) setMidiWarning(res.error);
+        if (!res.supported && res.error) {
+          setMidiWarning(res.error);
+          setShowPcKeys(true);
+        }
       });
   }, []);
 
@@ -1562,6 +1571,21 @@ export default function App() {
           )}
 
           <button
+            onClick={() => {
+              pcKeysTouchedRef.current = true;
+              setShowPcKeys((v) => !v);
+            }}
+            title="Показывать буквы клавиатуры ноутбука (Z–M, Q–I) на экранных клавишах"
+            className={`px-2 py-1 rounded-md border cursor-pointer transition-colors ${
+              showPcKeys
+                ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                : 'bg-[#1c1c22] border-[#2c2c35] text-neutral-400 hover:text-neutral-200'
+            }`}
+          >
+            Клавиши ПК
+          </button>
+
+          <button
             onClick={() => setShowLabels((v) => !v)}
             className={`px-2 py-1 rounded-md border cursor-pointer transition-colors ${
               showLabels
@@ -1573,6 +1597,20 @@ export default function App() {
           </button>
         </div>
       </div>
+
+      {/* Мягкая подсказка для телефона в вертикальном положении */}
+      {!dismissRotateHint && (
+        <div className="sm:hidden portrait:flex hidden items-center justify-between gap-2 px-3 py-1.5 bg-amber-500/15 border-b border-amber-500/35 text-[11px] text-amber-200">
+          <span>📱 Поверни телефон горизонтально — так гораздо удобнее играть пальцами!</span>
+          <button
+            type="button"
+            onClick={() => setDismissRotateHint(true)}
+            className="px-1.5 py-0.5 rounded bg-black/30 text-amber-100 font-bold"
+          >
+            OK
+          </button>
+        </div>
+      )}
 
       {/* Подсказка режима + предупреждение об октаве */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1 bg-[#0b0b0d] border-b border-[#1d1d23] text-[11px]">
@@ -1813,6 +1851,7 @@ export default function App() {
         songFirstMidis={songFirstMidis}
         showSongKeyMap={showSongKeyMap}
         showLabels={showLabels}
+        showPcKeys={showPcKeys}
         octaveOffset={activeOctaveOffset}
         canShiftOctave={mode === 'free'}
         onShiftOctave={(delta) =>

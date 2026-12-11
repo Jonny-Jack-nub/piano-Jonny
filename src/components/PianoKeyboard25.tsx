@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { buildKeyboard25Layout } from '../utils/keyboardLayout';
+import { MIDI_TO_PC_KEY_LABEL } from '../utils/notes';
 import { getScaleInfo } from '../utils/scales';
 
 interface PianoKeyboard25Props {
@@ -13,6 +14,7 @@ interface PianoKeyboard25Props {
   songFirstMidis?: Set<number>;
   showSongKeyMap?: boolean;
   showLabels: boolean;
+  showPcKeys?: boolean;
   octaveOffset: number; // 0 = До3–До5
   canShiftOctave: boolean;
   onShiftOctave: (delta: number) => void;
@@ -35,6 +37,7 @@ export const PianoKeyboard25: React.FC<PianoKeyboard25Props> = ({
   songFirstMidis,
   showSongKeyMap = false,
   showLabels,
+  showPcKeys = false,
   octaveOffset,
   canShiftOctave,
   onShiftOctave,
@@ -309,13 +312,14 @@ export const PianoKeyboard25: React.FC<PianoKeyboard25Props> = ({
           </div>
         </div>
 
-        {/* 25 клавиш */}
-        <div className="relative flex-1 h-full overflow-hidden">
+        {/* 25 клавиш (touch-none для мультитача на телефоне/планшете) */}
+        <div className="relative flex-1 h-full overflow-hidden touch-none">
           {/* Белые клавиши */}
           {whiteKeys.map((k) => {
             const pc = ((k.midi % 12) + 12) % 12;
             const degree = degreeByPc.get(pc);
             const isSongFirst = hasKeyMap && (songFirstMidis?.has(k.midi) ?? false);
+            const pcKeyChar = MIDI_TO_PC_KEY_LABEL[k.midi - octaveOffset * 12];
 
             return (
               <button
@@ -334,7 +338,7 @@ export const PianoKeyboard25: React.FC<PianoKeyboard25Props> = ({
                   left: `${k.xPercent}%`,
                   width: `${k.widthPercent}%`,
                 }}
-                className={`absolute top-0 bottom-0 border-r border-b rounded-b-sm flex flex-col justify-end items-center pb-2 transition-colors duration-75 cursor-pointer ${getWhiteKeyStyle(
+                className={`absolute top-0 bottom-0 border-r border-b rounded-b-sm flex flex-col justify-end items-center pb-1.5 sm:pb-2 transition-colors duration-75 cursor-pointer touch-none ${getWhiteKeyStyle(
                   k.midi
                 )}`}
               >
@@ -350,8 +354,14 @@ export const PianoKeyboard25: React.FC<PianoKeyboard25Props> = ({
                   </span>
                 )}
 
+                {showPcKeys && pcKeyChar && (
+                  <span className="mb-0.5 px-1 rounded bg-black/15 text-[9px] font-mono font-bold leading-tight pointer-events-none">
+                    {pcKeyChar}
+                  </span>
+                )}
+
                 {showLabels && (
-                  <span className="text-[11px] sm:text-xs font-semibold tracking-tight leading-none pointer-events-none">
+                  <span className="text-[10px] sm:text-xs font-semibold tracking-tight leading-none pointer-events-none">
                     {pc === 0 ? k.octaveLabel : k.label}
                   </span>
                 )}
@@ -363,6 +373,7 @@ export const PianoKeyboard25: React.FC<PianoKeyboard25Props> = ({
           {blackKeys.map((k) => {
             const pc = ((k.midi % 12) + 12) % 12;
             const degree = degreeByPc.get(pc);
+            const pcKeyChar = MIDI_TO_PC_KEY_LABEL[k.midi - octaveOffset * 12];
 
             return (
               <button
@@ -381,7 +392,7 @@ export const PianoKeyboard25: React.FC<PianoKeyboard25Props> = ({
                   left: `${k.xPercent}%`,
                   width: `${k.widthPercent}%`,
                 }}
-                className={`absolute top-0 h-[60%] z-10 border rounded-b-sm flex flex-col justify-end items-center pb-1.5 shadow-md transition-colors duration-75 cursor-pointer ${getBlackKeyStyle(
+                className={`absolute top-0 h-[60%] z-10 border rounded-b-sm flex flex-col justify-end items-center pb-1.5 shadow-md transition-colors duration-75 cursor-pointer touch-none ${getBlackKeyStyle(
                   k.midi
                 )}`}
               >
@@ -391,8 +402,14 @@ export const PianoKeyboard25: React.FC<PianoKeyboard25Props> = ({
                   </span>
                 )}
 
+                {showPcKeys && pcKeyChar && (
+                  <span className="mb-0.5 px-1 rounded bg-white/15 text-[8px] font-mono font-bold leading-tight pointer-events-none">
+                    {pcKeyChar}
+                  </span>
+                )}
+
                 {showLabels && (
-                  <span className="text-[9px] sm:text-[10px] font-semibold leading-none pointer-events-none">
+                  <span className="text-[8px] sm:text-[10px] font-semibold leading-none pointer-events-none">
                     {k.label}
                   </span>
                 )}
