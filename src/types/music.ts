@@ -1,6 +1,14 @@
 export type PracticeMode = 'listen' | 'wait' | 'play' | 'free';
 
-export type InstrumentPreset = 'piano' | 'epiano' | 'bass' | 'synth' | 'organ' | 'pad';
+export type InstrumentPreset =
+  | 'piano'
+  | 'epiano'
+  | 'bass'
+  | 'synth'
+  | 'organ'
+  | 'pad'
+  | 'pluck'
+  | 'lead';
 
 export type SoundParamKey = 'cutoff' | 'resonance' | 'reverb' | 'release';
 
@@ -8,7 +16,7 @@ export type LearnTargetKey = SoundParamKey | 'playToggle';
 
 export interface SoundParams {
   cutoff: number; // 200..16000 Hz
-  resonance: number; // 0.5..14 Q
+  resonance: number; // 0.5..20 Q
   reverb: number; // 0..0.8 wet
   release: number; // 0.08..2.5 sec
 }
@@ -19,6 +27,11 @@ export interface MidiCcMapping {
   reverb: number;
   release: number;
   playToggle: number;
+}
+
+export interface MidiMonitorEvent {
+  text: string;
+  ts: number;
 }
 
 export interface ParsedNote {

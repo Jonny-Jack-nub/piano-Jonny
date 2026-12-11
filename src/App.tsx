@@ -25,6 +25,7 @@ import {
   normToParam,
   paramToNorm,
   PRESET_LABELS,
+  PRESET_ORDER,
 } from './components/FreePlayPanel';
 import { PianoKeyboard25 } from './components/PianoKeyboard25';
 import { ResultModal } from './components/ResultModal';
@@ -35,6 +36,7 @@ import type {
   LearnTargetKey,
   MidiCcMapping,
   MidiFileItem,
+  MidiMonitorEvent,
   ParsedNote,
   ParsedSong,
   PracticeMode,
@@ -53,12 +55,16 @@ import {
   midiToRuName,
   PC_KEY_TO_MIDI,
 } from './utils/notes';
-import type { ScaleChordPad } from './utils/scales';
+import {
+  getScaleInfo,
+  getScalePreviewNotes,
+  SCALE_OPTIONS,
+  type ScaleOption,
+} from './utils/scales';
 
 const STORAGE_KEY = 'piano-jonny-scores-v2';
 const CC_STORAGE_KEY = 'piano-jonny-cc-v2';
 
-// Стандартные CC Launchkey Mini MK3: Knobs 1–4 = CC 21–24, Play = CC 115
 const DEFAULT_CC_MAPPING: MidiCcMapping = {
   cutoff: 21,
   resonance: 22,
@@ -69,9 +75,9 @@ const DEFAULT_CC_MAPPING: MidiCcMapping = {
 
 const MODE_HINTS: Record<PracticeMode, string> = {
   listen: 'Прослушать — программа сама играет партию и подсвечивает клавиши, чтобы ты её запомнил.',
-  wait: 'Ожидание — до старта подсвечены все клавиши мелодии для разминки. После Старта ноты ждут нажатия.',
+  wait: 'Ожидание — до старта подсвечены участвующие клавиши для разминки. После Старта ноты ждут нажатия.',
   play: 'В потоке (строгий) — играй в ритм! Учитываются попадания, тайминг, удержание ноты и промахи.',
-  free: 'Свободная игра — гаммы со ступенями 1–7, аккорды на RGB-пэдах, крутилки Launchkey и лёгкий метроном.',
+  free: 'Свободная игра — верхний ряд пэдов переключает 8 звуков, нижний — 8 гамм с прослушиванием.',
 };
 
 const JUDGEMENT_STYLE: Record<TimingJudgement, { text: string; cls: string }> = {
@@ -128,11 +134,12 @@ interface HeldTargetNote {
 }
 
 export default function App() {
-  // MIDI devices
+  // MIDI devices & monitor
   const [midiDevices, setMidiDevices] = useState<MidiDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [midiWarning, setMidiWarning] = useState<string | null>(null);
   const [octaveWarning, setOctaveWarning] = useState<string | null>(null);
+  const [midiMonitor, setMidiMonitor] = useState<MidiMonitorEvent | null>(null);
 
   // Library & Song
   const [midiFiles, setMidiFiles] = useState<MidiFileItem[]>([]);
@@ -156,12 +163,12 @@ export default function App() {
   const [loopStartBar, setLoopStartBar] = useState<number>(1);
   const [loopEndBar, setLoopEndBar] = useState<number>(4);
 
-  // Launchkey hardware state (Octave auto-follow, Pitch, Mod, Scale, Free Metronome, Chord Preview)
+  // Launchkey hardware state
   const [freeOctaveOffset, setFreeOctaveOffset] = useState<number>(0);
   const [pitchBend, setPitchBend] = useState<number>(0);
   const [modWheel, setModWheel] = useState<number>(0);
-  const [scaleId, setScaleId] = useState<string>('a_minor');
-  const [activePreviewChord, setActivePreviewChord] = useState<ScaleChordPad | null>(null);
+  const [scaleId, setScaleId] = useState<string | null>('a_minor');
+  const [previewNoteMidi, setPreviewNoteMidi] = useState<number | null>(null);
 
   const [freeMetroOn, setFreeMetroOn] = useState<boolean>(false);
   const [freeMetroBpm, setFreeMetroBpm] = useState<number>(96);
@@ -177,7 +184,6 @@ export default function App() {
 
   const [ccMapping, setCcMapping] = useState<MidiCcMapping>(() => loadCcMapping());
   const [learningTarget, setLearningTarget] = useState<LearnTargetKey | null>(null);
-  const [lastCcInfo, setLastCcInfo] = useState<{ cc: number; value: number } | null>(null);
 
   // Live visual state
   const [activeUserNotes, setActiveUserNotes] = useState<Set<number>>(new Set());
@@ -231,7 +237,6 @@ export default function App() {
   const countdownTimerRef = useRef<number | null>(null);
   const judgementTimerRef = useRef<number | null>(null);
   const octaveTimerRef = useRef<number | null>(null);
-  const chordPreviewTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -267,49 +272,45 @@ export default function App() {
     freeMetroBpmRef.current = freeMetroBpm;
   }, [freeMetroBpm]);
 
-  // Fit active track to 25 keys + compute «Карта клавиш» (used keys & starting key)
-  const { activeNotes, octaveShift, bgNotes, songUsedMidis, songFirstMidis } =
-    useMemo(() => {
-      if (!song) {
-        return {
-          activeNotes: [] as ParsedNote[],
-          octaveShift: 0,
-          foldedCount: 0,
-          bgNotes: [] as ParsedNote[],
-          songUsedMidis: new Set<number>(),
-          songFirstMidis: new Set<number>(),
-        };
-      }
-      const activeTrack = song.tracks.find((t) => t.index === activeTrackIndex) ?? song.tracks[0];
-      const fitted = activeTrack
-        ? fitNotesTo25Keys(activeTrack.notes)
-        : { fittedNotes: [], octaveShift: 0, foldedCount: 0 };
-
-      const used = new Set<number>();
-      for (const n of fitted.fittedNotes) used.add(n.midi);
-
-      const first = new Set<number>();
-      if (fitted.fittedNotes.length > 0) {
-        const firstTime = fitted.fittedNotes[0].time;
-        for (const n of fitted.fittedNotes) {
-          if (Math.abs(n.time - firstTime) < 0.04) first.add(n.midi);
-        }
-      }
-
-      const bg = song.tracks
-        .filter((t) => t.index !== activeTrack?.index && !t.isDrum)
-        .flatMap((t) => t.notes)
-        .sort((a, b) => a.time - b.time);
-
+  const { activeNotes, octaveShift, bgNotes, songUsedMidis, songFirstMidis } = useMemo(() => {
+    if (!song) {
       return {
-        activeNotes: fitted.fittedNotes,
-        octaveShift: fitted.octaveShift,
-        foldedCount: fitted.foldedCount,
-        bgNotes: bg,
-        songUsedMidis: used,
-        songFirstMidis: first,
+        activeNotes: [] as ParsedNote[],
+        octaveShift: 0,
+        bgNotes: [] as ParsedNote[],
+        songUsedMidis: new Set<number>(),
+        songFirstMidis: new Set<number>(),
       };
-    }, [song, activeTrackIndex]);
+    }
+    const activeTrack = song.tracks.find((t) => t.index === activeTrackIndex) ?? song.tracks[0];
+    const fitted = activeTrack
+      ? fitNotesTo25Keys(activeTrack.notes)
+      : { fittedNotes: [], octaveShift: 0, foldedCount: 0 };
+
+    const used = new Set<number>();
+    for (const n of fitted.fittedNotes) used.add(n.midi);
+
+    const first = new Set<number>();
+    if (fitted.fittedNotes.length > 0) {
+      const firstTime = fitted.fittedNotes[0].time;
+      for (const n of fitted.fittedNotes) {
+        if (Math.abs(n.time - firstTime) < 0.04) first.add(n.midi);
+      }
+    }
+
+    const bg = song.tracks
+      .filter((t) => t.index !== activeTrack?.index && !t.isDrum)
+      .flatMap((t) => t.notes)
+      .sort((a, b) => a.time - b.time);
+
+    return {
+      activeNotes: fitted.fittedNotes,
+      octaveShift: fitted.octaveShift,
+      bgNotes: bg,
+      songUsedMidis: used,
+      songFirstMidis: first,
+    };
+  }, [song, activeTrackIndex]);
 
   const activeNotesRef = useRef(activeNotes);
   const bgNotesRef = useRef(bgNotes);
@@ -324,7 +325,6 @@ export default function App() {
     songRef.current = song;
   }, [song]);
 
-  // Loop time bounds
   const loopRangeSec = useMemo<[number, number] | null>(() => {
     if (!loopEnabled || !song || song.barTimes.length < 2) return null;
     const sIdx = Math.max(0, Math.min(song.barTimes.length - 2, loopStartBar - 1));
@@ -345,19 +345,8 @@ export default function App() {
     return s;
   }, [activeNotes, expectedNoteIds]);
 
-  const previewChordMidis = useMemo(() => {
-    const s = new Set<number>();
-    if (!activePreviewChord) return s;
-    const shift = freeOctaveOffset * 12;
-    for (const m of activePreviewChord.midis) {
-      s.add(m + shift);
-    }
-    return s;
-  }, [activePreviewChord, freeOctaveOffset]);
-
   const detectedChord = useMemo(() => detectChord(activeUserNotes), [activeUserNotes]);
 
-  // Preset & Sound Params helpers
   const applyPreset = useCallback((nextPreset: InstrumentPreset, isAuto = false) => {
     setPreset(nextPreset);
     setAutoPresetTag(isAuto);
@@ -402,22 +391,54 @@ export default function App() {
     audioEngine.setModWheel(val);
   }, []);
 
-  // Trigger chord RGB pad (highlight keys + play preview)
-  const handleTriggerChordPad = useCallback((chord: ScaleChordPad) => {
-    setActivePreviewChord(chord);
-    const shift = freeOctaveRef.current * 12;
-    const shifted = chord.midis.map((m) => m + shift);
-    audioEngine.playChordPreview(shifted, 0.9);
-
-    if (chordPreviewTimerRef.current) {
-      window.clearTimeout(chordPreviewTimerRef.current);
+  // Выбор гаммы на нижнем ряду пэдов + короткое прослушивание
+  const handleSelectScale = useCallback((scale: ScaleOption | null, playAudio = true) => {
+    if (!scale) {
+      setScaleId(null);
+      audioEngine.stopScalePreview();
+      setPreviewNoteMidi(null);
+      return;
     }
-    chordPreviewTimerRef.current = window.setTimeout(() => {
-      setActivePreviewChord(null);
-    }, 2400);
+    setScaleId(scale.id);
+    if (playAudio) {
+      const shift = freeOctaveRef.current * 12;
+      const notes = getScalePreviewNotes(scale).map((m) => m + shift);
+      audioEngine.playScalePreview(notes, (activeMidi) => {
+        setPreviewNoteMidi(activeMidi);
+      });
+    }
   }, []);
 
-  // Zero-lag Free Play Metronome
+  const handlePreviewCurrentScale = useCallback(() => {
+    const { option } = getScaleInfo(scaleId);
+    if (!option) return;
+    const shift = freeOctaveRef.current * 12;
+    const notes = getScalePreviewNotes(option).map((m) => m + shift);
+    audioEngine.playScalePreview(notes, (activeMidi) => {
+      setPreviewNoteMidi(activeMidi);
+    });
+  }, [scaleId]);
+
+  // Обработка 16 физических пэдов Launchkey Mini MK3 (Ch 10):
+  // Пэды 0..7 (верхний ряд) → 8 тембров, Пэды 8..15 (нижний ряд) → 8 гамм
+  const handlePhysicalPadPress = useCallback(
+    (padIdx: number) => {
+      if (padIdx >= 0 && padIdx < 8) {
+        const nextPreset = PRESET_ORDER[padIdx];
+        if (nextPreset) {
+          applyPreset(nextPreset, false);
+        }
+      } else if (padIdx >= 8 && padIdx < 16) {
+        const sc = SCALE_OPTIONS[padIdx - 8];
+        if (sc) {
+          handleSelectScale(sc, true);
+        }
+      }
+    },
+    [applyPreset, handleSelectScale]
+  );
+
+  // Лёгкий метроном для Свободной игры
   const toggleFreeMetro = useCallback(async () => {
     if (freeMetroOnRef.current) {
       audioEngine.stopFreeMetronome();
@@ -442,6 +463,7 @@ export default function App() {
     pressedMidiRef.current.clear();
     heldTargetNotesRef.current.clear();
     setActiveUserNotes(new Set());
+    setPreviewNoteMidi(null);
     audioEngine.releaseAll();
   }, []);
 
@@ -575,17 +597,38 @@ export default function App() {
     fetchMidiList();
   }, [fetchMidiList]);
 
-  const selectMidiFromLibrary = async (filename: string) => {
-    const item = midiFiles.find((f) => f.filename === filename);
-    if (!item) return;
-    try {
-      const res = await fetch(item.url);
-      const buf = await res.arrayBuffer();
-      loadSongFromBuffer(buf, item.name, item.filename);
-    } catch (err) {
-      console.error(err);
-    }
-  };
+  const selectMidiFromLibrary = useCallback(
+    async (filename: string) => {
+      const item = midiFiles.find((f) => f.filename === filename);
+      if (!item) return;
+      try {
+        const res = await fetch(item.url);
+        const buf = await res.arrayBuffer();
+        loadSongFromBuffer(buf, item.name, item.filename);
+      } catch (err) {
+        console.error(err);
+      }
+    },
+    [midiFiles, loadSongFromBuffer]
+  );
+
+  // Переход из Свободной игры сразу к отработке выбранной гаммы в режиме «Ожидание»
+  const handlePracticeScaleInWaitMode = useCallback(
+    async (scale: ScaleOption) => {
+      if (freeMetroOnRef.current) {
+        audioEngine.stopFreeMetronome();
+        setFreeMetroOn(false);
+        freeMetroOnRef.current = false;
+      }
+      audioEngine.stopScalePreview();
+      setPreviewNoteMidi(null);
+      if (scale.midiFilename) {
+        await selectMidiFromLibrary(scale.midiFilename);
+      }
+      setMode('wait');
+    },
+    [selectMidiFromLibrary]
+  );
 
   const flashFeedback = useCallback((midi: number, type: 'hit' | 'miss') => {
     setFeedbackNotes((prev) => ({ ...prev, [midi]: type }));
@@ -824,8 +867,6 @@ export default function App() {
 
   const handleMidiCc = useCallback(
     (cc: number, value: number) => {
-      setLastCcInfo({ cc, value });
-
       const learning = learningTargetRef.current;
       if (learning) {
         const nextMap: MidiCcMapping = { ...ccMappingRef.current, [learning]: cc };
@@ -862,6 +903,7 @@ export default function App() {
   // Latest callbacks in refs
   const noteOnRef = useRef(handleUserNoteOn);
   const noteOffRef = useRef(handleUserNoteOff);
+  const padPressRef = useRef(handlePhysicalPadPress);
   const ccRef = useRef(handleMidiCc);
   const pitchRef = useRef(handlePitchBendChange);
   const modRef = useRef(handleModWheelChange);
@@ -872,6 +914,9 @@ export default function App() {
   useEffect(() => {
     noteOffRef.current = handleUserNoteOff;
   }, [handleUserNoteOff]);
+  useEffect(() => {
+    padPressRef.current = handlePhysicalPadPress;
+  }, [handlePhysicalPadPress]);
   useEffect(() => {
     ccRef.current = handleMidiCc;
   }, [handleMidiCc]);
@@ -891,10 +936,12 @@ export default function App() {
       .init({
         onNoteOn: (midi) => noteOnRef.current(midi),
         onNoteOff: (midi) => noteOffRef.current(midi),
+        onPadPress: (padIdx) => padPressRef.current(padIdx),
         onControlChange: (cc, val) => ccRef.current(cc, val),
         onPitchBend: (norm) => pitchRef.current(norm),
         onModWheel: (norm) => modRef.current(norm),
         onAllNotesOff: () => releaseAllRef.current(),
+        onRawMessage: (text) => setMidiMonitor({ text, ts: Date.now() }),
         onDevicesChanged: (devices, selId) => {
           setMidiDevices(devices);
           setSelectedDeviceId(selId);
@@ -1191,7 +1238,6 @@ export default function App() {
 
   const currentBest = song ? scores[selectedFilename || song.title] : undefined;
   const activeOctaveOffset = mode === 'free' ? freeOctaveOffset : 0;
-  // Показываем «карту клавиш» до старта мелодии автоматически, или всегда если включена кнопка
   const showSongKeyMap =
     mode !== 'free' && ((!isPlaying && currentTime < 0.05) || keepKeyMapDuringPlay);
 
@@ -1212,7 +1258,7 @@ export default function App() {
         }
       }}
     >
-      {/* Верхняя аппаратная панель в стиле Novation (матовый чёрный) */}
+      {/* Верхняя аппаратная панель */}
       <header className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2 bg-[#111114] border-b border-[#24242b]">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
@@ -1289,7 +1335,7 @@ export default function App() {
                   setSelectedDeviceId(e.target.value);
                   webMidi.selectDevice(e.target.value);
                 }}
-                className="bg-transparent text-xs text-emerald-400 focus:outline-none max-w-[155px] cursor-pointer"
+                className="bg-transparent text-xs text-emerald-400 focus:outline-none max-w-[165px] cursor-pointer"
               >
                 {midiDevices.map((d) => (
                   <option key={d.id} value={d.id} className="bg-[#121216] text-neutral-100">
@@ -1386,6 +1432,8 @@ export default function App() {
                       setFreeMetroOn(false);
                       freeMetroOnRef.current = false;
                     }
+                    audioEngine.stopScalePreview();
+                    setPreviewNoteMidi(null);
                     resetPlaybackState(loopRangeSec ? loopRangeSec[0] : 0);
                   }
                 }}
@@ -1500,7 +1548,7 @@ export default function App() {
 
               <button
                 onClick={() => setKeepKeyMapDuringPlay((v) => !v)}
-                title="Оставлять мягкую подсветку участвующих клавиш мелодии даже во время игры"
+                title="Оставлять подсветку участвующих клавиш мелодии даже во время игры"
                 className={`flex items-center gap-1 px-2 py-1 rounded-md border cursor-pointer transition-colors ${
                   keepKeyMapDuringPlay
                     ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
@@ -1543,12 +1591,12 @@ export default function App() {
         )}
       </div>
 
-      {/* Выдвижная панель звука (матовый чёрный Launchkey) */}
+      {/* Выдвижная панель звука */}
       {showAudioPanel && (
         <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-2.5 bg-[#121216] border-b border-[#24242b] text-xs">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex flex-wrap rounded-md bg-[#1a1a20] p-0.5 border border-[#2c2c35]">
-              {(Object.keys(PRESET_LABELS) as InstrumentPreset[]).map((p) => (
+              {PRESET_ORDER.map((p) => (
                 <button
                   key={p}
                   onClick={() => applyPreset(p, false)}
@@ -1630,11 +1678,11 @@ export default function App() {
           learningTarget={learningTarget}
           onToggleLearn={(k) => setLearningTarget((prev) => (prev === k ? null : k))}
           detectedChord={detectedChord}
-          activePreviewChord={activePreviewChord}
-          onTriggerChordPad={handleTriggerChordPad}
-          lastCcInfo={lastCcInfo}
+          midiMonitor={midiMonitor}
           scaleId={scaleId}
-          onChangeScale={setScaleId}
+          onSelectScale={handleSelectScale}
+          onPreviewCurrentScale={handlePreviewCurrentScale}
+          onPracticeScaleInWaitMode={handlePracticeScaleInWaitMode}
           freeMetroOn={freeMetroOn}
           freeMetroBpm={freeMetroBpm}
           onToggleFreeMetro={toggleFreeMetro}
@@ -1696,7 +1744,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Водопад падающих нот с выровненным левым полем w-24 под Launchkey */}
+          {/* Водопад падающих нот с выровненным левым полем w-24 */}
           <div className="relative flex-1 flex min-h-0">
             <div className="hidden sm:flex flex-col items-center justify-end pb-4 gap-2 w-24 bg-[#0d0d10] border-r border-[#222229] shrink-0 text-[10px] text-neutral-500 px-2 text-center">
               <span className="inline-flex items-center gap-1 text-emerald-400">
@@ -1760,7 +1808,7 @@ export default function App() {
         expectedNotes={mode === 'free' ? new Set() : expectedMidiSet}
         playbackNotes={mode === 'free' ? new Set() : playbackNotes}
         feedbackNotes={mode === 'free' ? {} : feedbackNotes}
-        previewChordMidis={mode === 'free' ? previewChordMidis : undefined}
+        previewNoteMidi={mode === 'free' ? previewNoteMidi : null}
         songUsedMidis={songUsedMidis}
         songFirstMidis={songFirstMidis}
         showSongKeyMap={showSongKeyMap}
@@ -1774,7 +1822,7 @@ export default function App() {
         modWheel={modWheel}
         onPitchBendChange={handlePitchBendChange}
         onModWheelChange={handleModWheelChange}
-        scaleId={mode === 'free' ? scaleId : 'none'}
+        scaleId={mode === 'free' ? scaleId : null}
         onPressKey={(m) => handleUserNoteOn(m)}
         onReleaseKey={handleUserNoteOff}
       />

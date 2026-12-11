@@ -6,12 +6,14 @@ function midiToFreq(midi: number): number {
 }
 
 export const PRESET_DEFAULT_PARAMS: Record<InstrumentPreset, SoundParams> = {
-  piano: { cutoff: 12000, resonance: 1.0, reverb: 0.16, release: 0.85 },
-  epiano: { cutoff: 9000, resonance: 1.2, reverb: 0.24, release: 1.05 },
-  bass: { cutoff: 1800, resonance: 2.8, reverb: 0.04, release: 0.3 },
-  synth: { cutoff: 6500, resonance: 2.2, reverb: 0.22, release: 0.65 },
-  organ: { cutoff: 8500, resonance: 1.0, reverb: 0.2, release: 0.25 },
-  pad: { cutoff: 4200, resonance: 1.5, reverb: 0.42, release: 1.8 },
+  piano: { cutoff: 9500, resonance: 1.0, reverb: 0.16, release: 0.85 },
+  epiano: { cutoff: 7500, resonance: 1.4, reverb: 0.24, release: 1.05 },
+  bass: { cutoff: 1400, resonance: 4.5, reverb: 0.04, release: 0.3 },
+  synth: { cutoff: 4200, resonance: 3.5, reverb: 0.22, release: 0.65 },
+  organ: { cutoff: 7000, resonance: 1.2, reverb: 0.2, release: 0.25 },
+  pad: { cutoff: 3200, resonance: 2.2, reverb: 0.45, release: 1.8 },
+  pluck: { cutoff: 4800, resonance: 3.2, reverb: 0.24, release: 0.35 },
+  lead: { cutoff: 5200, resonance: 4.0, reverb: 0.2, release: 0.45 },
 };
 
 class AudioEngine {
@@ -28,10 +30,13 @@ class AudioEngine {
   private metroHigh: Tone.Synth | null = null;
   private metroLow: Tone.Synth | null = null;
 
-  // Лёгкий метроном для Свободной игры (без задержек и тяжёлых синтов)
+  // Лёгкий метроном для Свободной игры
   private freeMetroTimer: number | null = null;
   private freeMetroBeat = 0;
   private freeMetroPlaying = false;
+
+  // Таймеры прослушивания гаммы
+  private scalePreviewTimers: number[] = [];
 
   private currentPreset: InstrumentPreset = 'piano';
   private soundParams: SoundParams = { ...PRESET_DEFAULT_PARAMS.piano };
@@ -52,8 +57,10 @@ class AudioEngine {
       this.masterLimiter = new Tone.Limiter(-2).toDestination();
 
       this.userGain = new Tone.Gain(this.userVolumeValue);
+      // -24 dB/oct — крутой аналоговый спад, чтобы Резонанс звучал жирно и ощутимо
       this.userFilter = new Tone.Filter({
         type: 'lowpass',
+        rolloff: -24,
         frequency: this.soundParams.cutoff,
         Q: this.soundParams.resonance,
       });
@@ -147,6 +154,18 @@ class AudioEngine {
           envelope: { attack: 0.18, decay: 0.4, sustain: 0.72, release: rel },
         });
         break;
+      case 'pluck':
+        synth = new Tone.PolySynth(Tone.Synth, {
+          oscillator: { type: 'sawtooth' },
+          envelope: { attack: 0.003, decay: 0.18, sustain: 0.06, release: rel },
+        });
+        break;
+      case 'lead':
+        synth = new Tone.PolySynth(Tone.Synth, {
+          oscillator: { type: 'fatsquare', count: 2, spread: 14 },
+          envelope: { attack: 0.01, decay: 0.2, sustain: 0.78, release: rel },
+        });
+        break;
     }
     synth.maxPolyphony = 20;
     if (this.pitchBendNorm !== 0) {
@@ -186,8 +205,8 @@ class AudioEngine {
     if (!this.initialized) return;
 
     if (this.userFilter) {
-      const clampedCutoff = Math.max(200, Math.min(16000, params.cutoff));
-      const clampedQ = Math.max(0.5, Math.min(14, params.resonance));
+      const clampedCutoff = Math.max(180, Math.min(16000, params.cutoff));
+      const clampedQ = Math.max(0.5, Math.min(20, params.resonance));
       this.userFilter.frequency.rampTo(clampedCutoff, 0.03);
       this.userFilter.Q.rampTo(clampedQ, 0.03);
     }
@@ -248,12 +267,41 @@ class AudioEngine {
     this.userSynth.triggerRelease(midiToFreq(midi), Tone.now());
   }
 
-  async playChordPreview(midis: number[], durationSec = 0.85): Promise<void> {
+  stopScalePreview(): void {
+    for (const t of this.scalePreviewTimers) {
+      window.clearTimeout(t);
+    }
+    this.scalePreviewTimers = [];
+  }
+
+  async playScalePreview(
+    midiNotes: number[],
+    onHighlight?: (midi: number | null) => void
+  ): Promise<void> {
+    this.stopScalePreview();
     await this.ensureStarted();
     if (!this.userSynth) return;
-    const now = Tone.now();
-    const freqs = midis.map((m) => midiToFreq(m));
-    this.userSynth.triggerAttackRelease(freqs, durationSec, now, 0.9);
+
+    const stepMs = 165;
+    midiNotes.forEach((midi, idx) => {
+      const id = window.setTimeout(() => {
+        if (!this.userSynth) return;
+        const isLast = idx === midiNotes.length - 1;
+        this.userSynth.triggerAttackRelease(
+          midiToFreq(midi),
+          isLast ? 0.55 : 0.22,
+          Tone.now(),
+          0.9
+        );
+        onHighlight?.(midi);
+      }, idx * stepMs);
+      this.scalePreviewTimers.push(id);
+    });
+
+    const endId = window.setTimeout(() => {
+      onHighlight?.(null);
+    }, midiNotes.length * stepMs + 280);
+    this.scalePreviewTimers.push(endId);
   }
 
   playUserNoteDuration(midi: number, durationSec: number): void {
@@ -285,7 +333,6 @@ class AudioEngine {
     }
   }
 
-  // Лёгкий метроном для Свободной игры (только 1 тик на долю — без нагрузки и задержек)
   async startFreeMetronome(bpm: number): Promise<void> {
     await this.ensureStarted();
     this.stopFreeMetronome();
@@ -312,6 +359,7 @@ class AudioEngine {
   }
 
   releaseAll(): void {
+    this.stopScalePreview();
     this.activeUserMidis.clear();
     this.userSynth?.releaseAll();
     this.bgSynth?.releaseAll();
