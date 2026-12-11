@@ -1,8 +1,17 @@
-export type PracticeMode = 'listen' | 'wait' | 'play';
+export type PracticeMode = 'listen' | 'wait' | 'play' | 'free';
 
-export type InstrumentPreset = 'piano' | 'epiano' | 'bass' | 'synth';
+export type InstrumentPreset = 'piano' | 'epiano' | 'bass' | 'synth' | 'organ' | 'pad';
 
-export type VelocityMode = 'fixed' | 'dynamic';
+export type SoundParamKey = 'cutoff' | 'resonance' | 'reverb' | 'release';
+
+export interface SoundParams {
+  cutoff: number; // 200..16000 Hz
+  resonance: number; // 0.5..14 Q
+  reverb: number; // 0..0.8 wet
+  release: number; // 0.08..2.5 sec
+}
+
+export type MidiCcMapping = Record<SoundParamKey, number>;
 
 export interface ParsedNote {
   id: string;
@@ -19,6 +28,9 @@ export interface ParsedTrack {
   index: number;
   name: string;
   instrument: string;
+  instrumentFamily: string;
+  programNumber: number;
+  recommendedPreset: InstrumentPreset;
   noteCount: number;
   minMidi: number;
   maxMidi: number;
@@ -51,12 +63,18 @@ export interface SongBestScore {
   lastPlayedAt: string;
 }
 
+export type TimingJudgement = 'perfect' | 'good' | 'early' | 'late' | 'short' | 'miss';
+
 export interface PracticeResult {
   songTitle: string;
   mode: PracticeMode;
   totalNotes: number;
   hits: number;
   misses: number;
+  wrongPresses: number;
+  shortHolds: number;
+  avgTimingMs: number | null;
+  maxCombo: number;
   accuracy: number;
   weakBars: number[];
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { ParsedNote, PracticeMode } from '../types/music';
 import { KEYBOARD_25_LAYOUT, KEY_LAYOUT_BY_MIDI } from '../utils/keyboardLayout';
 
@@ -10,6 +10,7 @@ interface FallingNotesCanvasProps {
   mode: PracticeMode;
   showLabels: boolean;
   hitNoteIds: Set<string>;
+  shortHoldNoteIds: Set<string>;
   missedNoteIds: Set<string>;
   expectedNoteIds: Set<string>;
   lookaheadSeconds?: number;
@@ -23,22 +24,40 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
   mode,
   showLabels,
   hitNoteIds,
+  shortHoldNoteIds,
   missedNoteIds,
   expectedNoteIds,
   lookaheadSeconds = 3.0,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState<{ w: number; h: number }>({ w: 800, h: 400 });
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const updateSize = () => {
+      const rect = container.getBoundingClientRect();
+      setSize({
+        w: Math.max(300, Math.floor(rect.width)),
+        h: Math.max(200, Math.floor(rect.height)),
+      });
+    };
+
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const container = containerRef.current;
-    if (!canvas || !container) return;
+    if (!canvas) return;
 
     const dpr = window.devicePixelRatio || 1;
-    const rect = container.getBoundingClientRect();
-    const width = Math.max(300, Math.floor(rect.width));
-    const height = Math.max(200, Math.floor(rect.height));
+    const width = size.w;
+    const height = size.h;
 
     if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
       canvas.width = Math.floor(width * dpr);
@@ -87,7 +106,7 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
       }
     }
 
-    // Горизонтальные линии тактов (как в Guitar Pro)
+    // Горизонтальные линии тактов
     ctx.font = '600 11px Inter, sans-serif';
     for (let i = 0; i < barTimes.length; i++) {
       const bt = barTimes[i];
@@ -124,7 +143,10 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
       let fill = layout.isBlack ? '#8b5cf6' : '#38bdf8';
       let border = layout.isBlack ? '#a78bfa' : '#7dd3fc';
 
-      if (hitNoteIds.has(note.id)) {
+      if (shortHoldNoteIds.has(note.id)) {
+        fill = '#eab308';
+        border = '#fde047';
+      } else if (hitNoteIds.has(note.id)) {
         fill = '#10b981';
         border = '#34d399';
       } else if (missedNoteIds.has(note.id)) {
@@ -158,10 +180,23 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
     ctx.fillRect(0, height - 3, width, 3);
 
     ctx.restore();
-  }, [notes, currentTime, barTimes, loopRange, mode, showLabels, hitNoteIds, missedNoteIds, expectedNoteIds, lookaheadSeconds]);
+  }, [
+    size,
+    notes,
+    currentTime,
+    barTimes,
+    loopRange,
+    mode,
+    showLabels,
+    hitNoteIds,
+    shortHoldNoteIds,
+    missedNoteIds,
+    expectedNoteIds,
+    lookaheadSeconds,
+  ]);
 
   return (
-    <div ref={containerRef} className="relative flex-1 w-full min-h-[260px] overflow-hidden">
+    <div ref={containerRef} className="relative flex-1 w-full min-h-[240px] overflow-hidden">
       <canvas ref={canvasRef} className="block w-full h-full" />
     </div>
   );

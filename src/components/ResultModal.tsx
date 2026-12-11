@@ -17,11 +17,13 @@ export const ResultModal: React.FC<ResultModalProps> = ({
 }) => {
   if (!result) return null;
 
+  const modeLabel = result.mode === 'wait' ? 'Ожидание' : 'В потоке (строгий)';
+
   const getFeedbackText = (acc: number) => {
-    if (acc >= 95) return 'Отлично! Мелодия уже уверенно сидит в пальцах.';
+    if (acc >= 95) return 'Отлично! Чистое попадание, ровный ритм и уверенное удержание нот.';
     if (acc >= 80) return 'Хороший результат! Попробуй прогнать сложные такты в петле A–B.';
-    if (acc >= 60) return 'Неплохо для разминки. Снизь темп до 70% или включи Wait Mode.';
-    return 'Отличное начало! Потренируйся сначала в режиме «Ожидание», чтобы запомнить клавиши.';
+    if (acc >= 60) return 'Неплохо для разминки. Снизь темп до 70% и следи за длительностью нот.';
+    return 'Хорошее начало! Потренируйся в режиме «Ожидание», чтобы запомнить клавиши без промахов.';
   };
 
   return (
@@ -34,7 +36,9 @@ export const ResultModal: React.FC<ResultModalProps> = ({
             </div>
             <div>
               <h3 className="text-lg font-bold text-white">Итог тренировки</h3>
-              <p className="text-xs text-slate-400">{result.songTitle}</p>
+              <p className="text-xs text-slate-400">
+                {result.songTitle} · {modeLabel}
+              </p>
             </div>
           </div>
           <button
@@ -45,7 +49,7 @@ export const ResultModal: React.FC<ResultModalProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-3 mb-4">
+        <div className="grid grid-cols-3 gap-3 mb-3">
           <div className="bg-slate-800/80 rounded-xl p-3 text-center">
             <div className="text-2xl font-bold text-emerald-400">{result.accuracy}%</div>
             <div className="text-[11px] text-slate-400">Точность</div>
@@ -61,6 +65,28 @@ export const ResultModal: React.FC<ResultModalProps> = ({
               {bestScore ? `${bestScore.bestAccuracy}%` : `${result.accuracy}%`}
             </div>
             <div className="text-[11px] text-slate-400">Рекорд</div>
+          </div>
+        </div>
+
+        {/* Подробная статистика: ошибки, удержание, тайминг, комбо */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-4 text-center text-xs">
+          <div className="bg-slate-800/50 border border-slate-800 rounded-lg py-2 px-1">
+            <div className="font-bold text-rose-400">{result.wrongPresses}</div>
+            <div className="text-[10px] text-slate-400">Лишних нажатий</div>
+          </div>
+          <div className="bg-slate-800/50 border border-slate-800 rounded-lg py-2 px-1">
+            <div className="font-bold text-yellow-400">{result.shortHolds}</div>
+            <div className="text-[10px] text-slate-400">Рано отпущено</div>
+          </div>
+          <div className="bg-slate-800/50 border border-slate-800 rounded-lg py-2 px-1">
+            <div className="font-bold text-indigo-300">
+              {result.avgTimingMs !== null ? `${result.avgTimingMs} мс` : '—'}
+            </div>
+            <div className="text-[10px] text-slate-400">Ср. отклонение</div>
+          </div>
+          <div className="bg-slate-800/50 border border-slate-800 rounded-lg py-2 px-1">
+            <div className="font-bold text-emerald-300">×{result.maxCombo}</div>
+            <div className="text-[10px] text-slate-400">Макс. серия</div>
           </div>
         </div>
 

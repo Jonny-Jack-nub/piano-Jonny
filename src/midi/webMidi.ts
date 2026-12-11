@@ -7,6 +7,8 @@ export interface MidiDeviceInfo {
 export interface MidiCallbacks {
   onNoteOn: (midi: number, rawVelocity: number) => void;
   onNoteOff: (midi: number) => void;
+  onControlChange?: (cc: number, value: number) => void;
+  onAllNotesOff?: () => void;
   onDevicesChanged: (devices: MidiDeviceInfo[], selectedId: string | null) => void;
 }
 
@@ -52,10 +54,13 @@ class WebMidiManager {
       });
     });
 
-    // Автоматически выбираем Launchkey, если подключён
+    // Автоматически выбираем Launchkey (предпочитаем основной MIDI порт, а не DAW)
     if (!this.selectedInputId || !devices.some((d) => d.id === this.selectedInputId)) {
-      const launchkey = devices.find((d) => /launchkey|novation/i.test(d.name));
-      this.selectedInputId = launchkey ? launchkey.id : devices[0]?.id ?? null;
+      const launchkeyMidi = devices.find(
+        (d) => /launchkey|novation/i.test(d.name) && !/daw/i.test(d.name)
+      );
+      const launchkeyAny = devices.find((d) => /launchkey|novation/i.test(d.name));
+      this.selectedInputId = (launchkeyMidi ?? launchkeyAny ?? devices[0])?.id ?? null;
     }
 
     this.bindSelectedInput();
@@ -82,13 +87,20 @@ class WebMidiManager {
   private handleMessage(event: MIDIMessageEvent): void {
     if (!event.data || event.data.length < 2 || !this.callbacks) return;
     const status = event.data[0] & 0xf0;
-    const note = event.data[1];
-    const velocity = event.data.length > 2 ? event.data[2] : 0;
+    const data1 = event.data[1];
+    const data2 = event.data.length > 2 ? event.data[2] : 0;
 
-    if (status === 0x90 && velocity > 0) {
-      this.callbacks.onNoteOn(note, velocity);
-    } else if (status === 0x80 || (status === 0x90 && velocity === 0)) {
-      this.callbacks.onNoteOff(note);
+    if (status === 0x90 && data2 > 0) {
+      this.callbacks.onNoteOn(data1, data2);
+    } else if (status === 0x80 || (status === 0x90 && data2 === 0)) {
+      this.callbacks.onNoteOff(data1);
+    } else if (status === 0xb0) {
+      // CC 120 = All Sound Off, CC 123 = All Notes Off
+      if (data1 === 120 || data1 === 123) {
+        this.callbacks.onAllNotesOff?.();
+      } else {
+        this.callbacks.onControlChange?.(data1, data2);
+      }
     }
   }
 }

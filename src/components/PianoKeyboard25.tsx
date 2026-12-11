@@ -60,7 +60,7 @@ export const PianoKeyboard25: React.FC<PianoKeyboard25Props> = ({
   };
 
   return (
-    <div className="relative w-full h-36 sm:h-44 select-none bg-slate-950 border-t border-slate-800 overflow-hidden">
+    <div className="relative w-full h-36 sm:h-44 select-none bg-slate-950 border-t border-slate-800 overflow-hidden shrink-0">
       {/* Белые клавиши */}
       {whiteKeys.map((k) => (
         <button
@@ -71,6 +71,7 @@ export const PianoKeyboard25: React.FC<PianoKeyboard25Props> = ({
             onPressKey(k.midi);
           }}
           onPointerUp={() => onReleaseKey(k.midi)}
+          onPointerCancel={() => onReleaseKey(k.midi)}
           onPointerLeave={() => {
             if (activeUserNotes.has(k.midi)) onReleaseKey(k.midi);
           }}
@@ -100,6 +101,7 @@ export const PianoKeyboard25: React.FC<PianoKeyboard25Props> = ({
             onPressKey(k.midi);
           }}
           onPointerUp={() => onReleaseKey(k.midi)}
+          onPointerCancel={() => onReleaseKey(k.midi)}
           onPointerLeave={() => {
             if (activeUserNotes.has(k.midi)) onReleaseKey(k.midi);
           }}
