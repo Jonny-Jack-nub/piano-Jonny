@@ -1,7 +1,6 @@
 import React from 'react';
-import { Drum, Play, Radio, RotateCcw, Sparkles, Square } from 'lucide-react';
+import { Clock, Play, Radio, RotateCcw, Sparkles, Square } from 'lucide-react';
 import type {
-  DrumPatternId,
   InstrumentPreset,
   LearnTargetKey,
   MidiCcMapping,
@@ -9,7 +8,7 @@ import type {
   SoundParams,
 } from '../types/music';
 import type { DetectedChord } from '../utils/chords';
-import { SCALE_OPTIONS } from '../utils/scales';
+import { getScaleInfo, SCALE_OPTIONS, type ScaleChordPad } from '../utils/scales';
 import { RotaryKnob } from './RotaryKnob';
 
 export const PRESET_LABELS: Record<InstrumentPreset, string> = {
@@ -21,23 +20,60 @@ export const PRESET_LABELS: Record<InstrumentPreset, string> = {
   pad: 'Пэд',
 };
 
-const PRESET_PAD_COLORS: Record<InstrumentPreset, string> = {
-  piano: 'from-sky-500 to-blue-600 border-sky-400',
-  epiano: 'from-indigo-500 to-violet-600 border-indigo-400',
-  bass: 'from-amber-500 to-orange-600 border-amber-400',
-  synth: 'from-fuchsia-500 to-pink-600 border-fuchsia-400',
-  organ: 'from-emerald-500 to-teal-600 border-emerald-400',
-  pad: 'from-cyan-500 to-indigo-600 border-cyan-400',
+const PRESET_PAD_LED: Record<InstrumentPreset, { active: string; idle: string }> = {
+  piano: {
+    active: 'bg-sky-500/25 border-sky-400 text-white shadow-[0_0_16px_rgba(56,189,248,0.35)]',
+    idle: 'bg-[#19191e] border-[#2e2e36] text-neutral-300 hover:border-sky-500/60',
+  },
+  epiano: {
+    active: 'bg-violet-500/25 border-violet-400 text-white shadow-[0_0_16px_rgba(167,139,250,0.35)]',
+    idle: 'bg-[#19191e] border-[#2e2e36] text-neutral-300 hover:border-violet-500/60',
+  },
+  bass: {
+    active: 'bg-amber-500/25 border-amber-400 text-white shadow-[0_0_16px_rgba(251,191,36,0.35)]',
+    idle: 'bg-[#19191e] border-[#2e2e36] text-neutral-300 hover:border-amber-500/60',
+  },
+  synth: {
+    active: 'bg-fuchsia-500/25 border-fuchsia-400 text-white shadow-[0_0_16px_rgba(232,121,249,0.35)]',
+    idle: 'bg-[#19191e] border-[#2e2e36] text-neutral-300 hover:border-fuchsia-500/60',
+  },
+  organ: {
+    active: 'bg-emerald-500/25 border-emerald-400 text-white shadow-[0_0_16px_rgba(52,211,153,0.35)]',
+    idle: 'bg-[#19191e] border-[#2e2e36] text-neutral-300 hover:border-emerald-500/60',
+  },
+  pad: {
+    active: 'bg-cyan-500/25 border-cyan-400 text-white shadow-[0_0_16px_rgba(34,211,238,0.35)]',
+    idle: 'bg-[#19191e] border-[#2e2e36] text-neutral-300 hover:border-cyan-500/60',
+  },
 };
 
-const DRUM_LABELS: Record<DrumPatternId, string> = {
-  lofi: 'Lo-Fi',
-  house: 'House',
-  funk: 'Funk',
-  rock: 'Rock',
+const CHORD_PAD_COLORS: Record<string, { active: string; idle: string }> = {
+  emerald: {
+    active: 'bg-emerald-500/30 border-emerald-400 text-white shadow-[0_0_16px_rgba(34,197,94,0.4)]',
+    idle: 'bg-[#171c19] border-emerald-500/40 text-emerald-200 hover:border-emerald-400',
+  },
+  sky: {
+    active: 'bg-sky-500/30 border-sky-400 text-white shadow-[0_0_16px_rgba(56,189,248,0.4)]',
+    idle: 'bg-[#161a1f] border-sky-500/40 text-sky-200 hover:border-sky-400',
+  },
+  amber: {
+    active: 'bg-amber-500/30 border-amber-400 text-white shadow-[0_0_16px_rgba(245,158,11,0.4)]',
+    idle: 'bg-[#1f1b15] border-amber-500/40 text-amber-200 hover:border-amber-400',
+  },
+  violet: {
+    active: 'bg-violet-500/30 border-violet-400 text-white shadow-[0_0_16px_rgba(167,139,250,0.4)]',
+    idle: 'bg-[#1b1721] border-violet-500/40 text-violet-200 hover:border-violet-400',
+  },
+  rose: {
+    active: 'bg-rose-500/30 border-rose-400 text-white shadow-[0_0_16px_rgba(244,63,94,0.4)]',
+    idle: 'bg-[#1f1619] border-rose-500/40 text-rose-200 hover:border-rose-400',
+  },
+  cyan: {
+    active: 'bg-cyan-500/30 border-cyan-400 text-white shadow-[0_0_16px_rgba(34,211,238,0.4)]',
+    idle: 'bg-[#151d1f] border-cyan-500/40 text-cyan-200 hover:border-cyan-400',
+  },
 };
 
-// Логарифмическое преобразование для фильтра Cutoff (200 Гц .. 16 000 Гц)
 export function cutoffToNorm(hz: number): number {
   const min = Math.log(200);
   const max = Math.log(16000);
@@ -92,16 +128,15 @@ interface FreePlayPanelProps {
   learningTarget: LearnTargetKey | null;
   onToggleLearn: (key: LearnTargetKey) => void;
   detectedChord: DetectedChord | null;
+  activePreviewChord: ScaleChordPad | null;
+  onTriggerChordPad: (chord: ScaleChordPad) => void;
   lastCcInfo: { cc: number; value: number } | null;
   scaleId: string;
   onChangeScale: (id: string) => void;
-  drumPlaying: boolean;
-  drumPattern: DrumPatternId;
-  drumBpm: number;
-  drumStep: number;
-  onToggleDrum: () => void;
-  onChangeDrumPattern: (p: DrumPatternId) => void;
-  onChangeDrumBpm: (bpm: number) => void;
+  freeMetroOn: boolean;
+  freeMetroBpm: number;
+  onToggleFreeMetro: () => void;
+  onChangeFreeMetroBpm: (bpm: number) => void;
 }
 
 const KNOB_SPECS: {
@@ -113,25 +148,25 @@ const KNOB_SPECS: {
   {
     key: 'cutoff',
     label: 'Фильтр',
-    color: '#38bdf8',
+    color: '#22c55e',
     format: (v) => (v >= 1000 ? `${(v / 1000).toFixed(1)} кГц` : `${Math.round(v)} Гц`),
   },
   {
     key: 'resonance',
     label: 'Резонанс',
-    color: '#a78bfa',
+    color: '#f59e0b',
     format: (v) => `Q ${v.toFixed(1)}`,
   },
   {
     key: 'reverb',
     label: 'Реверб',
-    color: '#34d399',
+    color: '#38bdf8',
     format: (v) => `${Math.round(v * 100)}%`,
   },
   {
     key: 'release',
     label: 'Релиз',
-    color: '#fbbf24',
+    color: '#e879f9',
     format: (v) => `${v.toFixed(2)} с`,
   },
 ];
@@ -147,158 +182,136 @@ export const FreePlayPanel: React.FC<FreePlayPanelProps> = ({
   learningTarget,
   onToggleLearn,
   detectedChord,
+  activePreviewChord,
+  onTriggerChordPad,
   lastCcInfo,
   scaleId,
   onChangeScale,
-  drumPlaying,
-  drumPattern,
-  drumBpm,
-  drumStep,
-  onToggleDrum,
-  onChangeDrumPattern,
-  onChangeDrumBpm,
+  freeMetroOn,
+  freeMetroBpm,
+  onToggleFreeMetro,
+  onChangeFreeMetroBpm,
 }) => {
+  const { option: scaleOption } = getScaleInfo(scaleId);
+
   return (
-    <div className="flex-1 flex flex-col justify-between p-4 sm:p-5 bg-gradient-to-b from-slate-950 via-slate-900/80 to-slate-950 overflow-y-auto">
-      {/* Верхний ряд: Аккорд + Подсветка гамм + Драм-луп */}
+    <div className="flex-1 flex flex-col justify-between p-3 sm:p-5 bg-[#0b0b0d] overflow-y-auto">
+      {/* Верхняя строка: OLED-дисплей аккорда + Выбор гаммы + Лёгкий метроном */}
       <div className="max-w-5xl w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-3">
-        {/* Определитель аккордов */}
-        <div className="lg:col-span-5 flex flex-col items-center justify-center py-4 px-4 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-inner min-h-[118px]">
+        {/* OLED-дисплей аккордов */}
+        <div className="lg:col-span-4 flex flex-col items-center justify-center py-3 px-4 rounded-xl bg-[#070709] border border-[#26262e] shadow-inner min-h-[100px]">
           {detectedChord ? (
             <>
-              <div className="text-3xl sm:text-4xl font-black tracking-tight text-white drop-shadow-[0_0_18px_rgba(99,102,241,0.45)]">
+              <div className="text-3xl sm:text-4xl font-black tracking-tight text-white">
                 {detectedChord.symbol}
               </div>
-              <div className="text-xs sm:text-sm font-medium text-indigo-300 mt-0.5">
+              <div className="text-xs font-medium text-emerald-400 mt-0.5">
                 {detectedChord.ruLabel}
               </div>
-              <div className="text-[11px] text-slate-400 mt-1 font-mono">
+              <div className="text-[11px] text-neutral-400 mt-1 font-mono">
                 {detectedChord.notesLabel}
+              </div>
+            </>
+          ) : activePreviewChord ? (
+            <>
+              <div className="text-3xl font-black tracking-tight text-amber-300">
+                {activePreviewChord.symbol}
+              </div>
+              <div className="text-xs font-medium text-amber-200/80 mt-0.5">
+                {activePreviewChord.ruName} — нажми жёлтые клавиши
               </div>
             </>
           ) : (
             <div className="flex flex-col items-center text-center">
-              <Sparkles className="w-6 h-6 text-indigo-400/70 mb-1.5" />
-              <div className="text-sm font-semibold text-slate-200">
-                Нажми клавиши или аккорд на Launchkey
+              <Sparkles className="w-5 h-5 text-emerald-400/70 mb-1" />
+              <div className="text-xs font-semibold text-neutral-200">
+                Играй на Launchkey или нажми пэд аккорда
               </div>
-              <div className="text-[11px] text-slate-400 mt-0.5">
-                Клавиатура сама следует за кнопками Octave − / +
+              <div className="text-[10px] text-neutral-500 mt-0.5">
+                Клавиатура следует за кнопками Octave ◀ ▶
               </div>
             </div>
           )}
         </div>
 
-        {/* Подсветка гамм (Scale Mode) */}
-        <div className="lg:col-span-3 flex flex-col justify-between p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
+        {/* Обучение гаммам (6 главных гамм) */}
+        <div className="lg:col-span-5 flex flex-col justify-between p-3 rounded-xl bg-[#121216] border border-[#26262e]">
           <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Подсветка гаммы
+            <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-neutral-400">
+              Гамма (подсветка ступеней 1–7)
             </span>
-            <span className="text-[10px] text-indigo-300 font-medium">Scale Mode</span>
+            <span className="text-[10px] font-mono text-emerald-400">{scaleOption.stage}</span>
           </div>
           <select
             value={scaleId}
             onChange={(e) => onChangeScale(e.target.value)}
-            className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-2 text-xs text-slate-100 focus:outline-none cursor-pointer"
+            className="w-full bg-[#1a1a20] border border-[#2f2f38] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none cursor-pointer"
           >
             {SCALE_OPTIONS.map((s) => (
-              <option key={s.id} value={s.id} className="bg-slate-900">
-                {s.label}
+              <option key={s.id} value={s.id} className="bg-[#121216]">
+                {s.id === 'none' ? s.label : `${s.stage} — ${s.label}`}
               </option>
             ))}
           </select>
-          <p className="text-[10px] text-slate-400 mt-2 leading-snug">
-            Точкой отмечена тоника (основная нота), светлым — все ноты выбранной гаммы.
+          <p className="text-[11px] text-neutral-400 mt-1.5 leading-snug">
+            {scaleOption.shortHint}
           </p>
         </div>
 
-        {/* Встроенный Драм-луп (Бит для джема) */}
-        <div className="lg:col-span-4 flex flex-col justify-between p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800">
-          <div className="flex items-center justify-between gap-2 mb-2">
+        {/* Лёгкий метроном (ноль задержки) */}
+        <div className="lg:col-span-3 flex flex-col justify-between p-3 rounded-xl bg-[#121216] border border-[#26262e]">
+          <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-1.5">
-              <Drum className="w-4 h-4 text-amber-400" />
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
-                Бит для джема
+              <Clock className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="text-[10px] font-bold uppercase tracking-[0.1em] text-neutral-400">
+                Метроном
               </span>
             </div>
-            <div className="flex items-center gap-1">
-              {[0, 1, 2, 3].map((beat) => {
-                const activeBeat = drumPlaying && Math.floor(drumStep / 4) === beat;
-                return (
-                  <span
-                    key={beat}
-                    className={`w-2 h-2 rounded-full transition-colors ${
-                      activeBeat
-                        ? beat === 0
-                          ? 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]'
-                          : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
-                        : 'bg-slate-800'
-                    }`}
-                  />
-                );
-              })}
-            </div>
+            <span className="text-xs font-mono font-bold text-white">{freeMetroBpm} BPM</span>
           </div>
 
-          <div className="flex items-center gap-1.5 mb-2">
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onToggleDrum}
-              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                drumPlaying
-                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                  : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+              onClick={onToggleFreeMetro}
+              className={`flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                freeMetroOn
+                  ? 'bg-emerald-500 text-black hover:bg-emerald-400'
+                  : 'bg-[#1e1e24] hover:bg-[#2a2a32] text-neutral-200 border border-[#32323c]'
               }`}
             >
-              {drumPlaying ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-              {drumPlaying ? 'Стоп' : 'Бит'}
+              {freeMetroOn ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              {freeMetroOn ? 'Стоп' : 'Вкл'}
             </button>
 
-            <div className="flex flex-1 rounded-lg bg-slate-800 p-0.5 border border-slate-700">
-              {(Object.keys(DRUM_LABELS) as DrumPatternId[]).map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => onChangeDrumPattern(p)}
-                  className={`flex-1 py-1 rounded text-[11px] font-medium cursor-pointer transition-colors ${
-                    drumPattern === p
-                      ? 'bg-amber-500 text-slate-950 font-bold'
-                      : 'text-slate-300 hover:text-white'
-                  }`}
-                >
-                  {DRUM_LABELS[p]}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 text-[11px]">
-            <span className="text-slate-400">Темп:</span>
             <input
               type="range"
-              min={65}
-              max={145}
+              min={55}
+              max={160}
               step={1}
-              value={drumBpm}
-              onChange={(e) => onChangeDrumBpm(Number(e.target.value))}
-              className="flex-1 accent-amber-400 cursor-pointer"
+              value={freeMetroBpm}
+              onChange={(e) => onChangeFreeMetroBpm(Number(e.target.value))}
+              className="flex-1 accent-emerald-400 cursor-pointer"
             />
-            <span className="font-mono text-amber-300 w-14 text-right">{drumBpm} BPM</span>
           </div>
+          <span className="text-[10px] text-neutral-500 mt-1.5">
+            Кнопка Play на Launchkey тоже вкл/выкл
+          </span>
         </div>
       </div>
 
-      {/* Нижняя панель в стиле Launchkey Mini MK3: Круглые энкодеры + RGB-пэды тембров */}
-      <div className="max-w-5xl w-full mx-auto mt-3.5 p-3.5 rounded-2xl bg-slate-900/75 border border-slate-800">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-              Launchkey Контроллер
+      {/* Лицевая панель в стиле Novation Launchkey Mini MK3 */}
+      <div className="max-w-5xl w-full mx-auto mt-3 p-3.5 rounded-xl bg-[#111114] border border-[#26262e] shadow-2xl">
+        {/* Заголовок корпуса + MIDI CC статус + Play Learn */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-3 border-b border-[#222229]">
+          <div className="flex items-center gap-2.5">
+            <span className="text-[11px] font-black uppercase tracking-[0.16em] text-white">
+              LAUNCHKEY MINI
             </span>
+            <span className="text-[10px] font-mono text-neutral-500">MK3 STUDIO DECK</span>
             {lastCcInfo && (
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-slate-700">
-                MIDI CC {lastCcInfo.cc}: {lastCcInfo.value}
+              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#1b1b21] text-emerald-400 border border-[#2c2c35]">
+                CC {lastCcInfo.cc} = {lastCcInfo.value}
               </span>
             )}
           </div>
@@ -307,34 +320,34 @@ export const FreePlayPanel: React.FC<FreePlayPanelProps> = ({
             <button
               type="button"
               onClick={() => onToggleLearn('playToggle')}
-              className={`flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono border cursor-pointer transition-colors ${
+              className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] font-mono border cursor-pointer transition-colors ${
                 learningTarget === 'playToggle'
-                  ? 'bg-amber-500 border-amber-400 text-slate-950 font-bold animate-pulse'
-                  : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+                  ? 'bg-amber-400 border-amber-300 text-black font-bold animate-pulse'
+                  : 'bg-[#1a1a20] hover:bg-[#24242c] border-[#2e2e38] text-neutral-300'
               }`}
               title="Привязать физическую кнопку Play на Launchkey (по умолчанию CC 115)"
             >
               <Radio className="w-3 h-3" />
               {learningTarget === 'playToggle'
-                ? 'Нажми Play на Launchkey...'
-                : `Кнопка Play: CC ${ccMapping.playToggle}`}
+                ? 'НАЖМИ PLAY...'
+                : `PLAY: CC ${ccMapping.playToggle}`}
             </button>
 
             <button
               type="button"
               onClick={onResetParams}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-300 cursor-pointer"
-              title="Сбросить все крутилки на стандартные значения тембра"
+              className="flex items-center gap-1 px-2 py-1 rounded bg-[#1a1a20] hover:bg-[#24242c] border border-[#2e2e38] text-[10px] text-neutral-300 cursor-pointer"
+              title="Сбросить все крутилки"
             >
               <RotateCcw className="w-3 h-3" />
-              Сброс
+              СБРОС
             </button>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-          {/* 4 круглых поворотных энкодера */}
-          <div className="md:col-span-7 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+          {/* Слева: 4 матовых чёрных энкодера Launchkey */}
+          <div className="lg:col-span-5 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-2.5">
             {KNOB_SPECS.map((spec) => (
               <RotaryKnob
                 key={spec.key}
@@ -351,25 +364,63 @@ export const FreePlayPanel: React.FC<FreePlayPanelProps> = ({
             ))}
           </div>
 
-          {/* 6 RGB-пэдов выбора тембра */}
-          <div className="md:col-span-5 grid grid-cols-3 gap-2">
-            {(Object.keys(PRESET_LABELS) as InstrumentPreset[]).map((p) => {
-              const active = preset === p;
-              return (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => onSelectPreset(p)}
-                  className={`h-14 rounded-xl border-2 text-xs font-bold tracking-wide cursor-pointer transition-all flex items-center justify-center text-center px-2 ${
-                    active
-                      ? `bg-gradient-to-br ${PRESET_PAD_COLORS[p]} text-white shadow-lg scale-[1.02]`
-                      : 'bg-slate-800/80 border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:border-slate-600 hover:text-white'
-                  }`}
-                >
-                  {PRESET_LABELS[p]}
-                </button>
-              );
-            })}
+          {/* Справа: 2 ряда квадратных резиновых RGB-пэдов Launchkey (верхний — тембры, нижний — аккорды гаммы) */}
+          <div className="lg:col-span-7 flex flex-col gap-3">
+            {/* Верхний ряд RGB-пэдов: Тембры */}
+            <div>
+              <div className="text-[9px] font-bold uppercase tracking-[0.14em] text-neutral-500 mb-1.5">
+                ПЭДЫ 1–6 · ТЕМБРЫ ИНСТРУМЕНТА
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                {(Object.keys(PRESET_LABELS) as InstrumentPreset[]).map((p) => {
+                  const active = preset === p;
+                  const style = PRESET_PAD_LED[p];
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => onSelectPreset(p)}
+                      className={`aspect-square sm:aspect-[1.15/1] rounded-md border-2 text-[11px] font-bold tracking-tight cursor-pointer transition-all flex items-center justify-center text-center px-1 ${
+                        active ? `${style.active} scale-[1.03]` : style.idle
+                      }`}
+                    >
+                      {PRESET_LABELS[p]}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Нижний ряд RGB-пэдов: Аккорды выбранной гаммы */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[9px] font-bold uppercase tracking-[0.14em] text-neutral-500">
+                  ПЭДЫ 7–12 · АККОРДЫ ГАММЫ (НАЖМИ — ПОДСВЕТИТ И СЫГРАЕТ)
+                </span>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                {scaleOption.chords.map((ch) => {
+                  const isActive = activePreviewChord?.symbol === ch.symbol;
+                  const colors = CHORD_PAD_COLORS[ch.padColor] ?? CHORD_PAD_COLORS.emerald;
+                  return (
+                    <button
+                      key={ch.symbol}
+                      type="button"
+                      onClick={() => onTriggerChordPad(ch)}
+                      title={`${ch.ruName} — нажми, чтобы услышать и увидеть клавиши`}
+                      className={`aspect-square sm:aspect-[1.15/1] rounded-md border-2 cursor-pointer transition-all flex flex-col items-center justify-center px-1 ${
+                        isActive ? `${colors.active} scale-[1.03]` : colors.idle
+                      }`}
+                    >
+                      <span className="text-sm font-black leading-none">{ch.symbol}</span>
+                      <span className="text-[9px] opacity-75 mt-1 truncate max-w-full">
+                        {ch.ruName.split(' ')[0]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </div>
       </div>

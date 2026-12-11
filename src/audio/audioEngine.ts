@@ -1,53 +1,18 @@
 import * as Tone from 'tone';
-import type { DrumPatternId, InstrumentPreset, SoundParams } from '../types/music';
+import type { InstrumentPreset, SoundParams } from '../types/music';
 
 function midiToFreq(midi: number): number {
   return Tone.Frequency(midi, 'midi').toFrequency();
 }
 
 export const PRESET_DEFAULT_PARAMS: Record<InstrumentPreset, SoundParams> = {
-  piano: { cutoff: 12000, resonance: 1.0, reverb: 0.18, release: 0.85 },
-  epiano: { cutoff: 9000, resonance: 1.2, reverb: 0.28, release: 1.05 },
-  bass: { cutoff: 1800, resonance: 2.8, reverb: 0.05, release: 0.3 },
-  synth: { cutoff: 6500, resonance: 2.2, reverb: 0.25, release: 0.65 },
-  organ: { cutoff: 8500, resonance: 1.0, reverb: 0.24, release: 0.25 },
-  pad: { cutoff: 4200, resonance: 1.5, reverb: 0.48, release: 1.8 },
+  piano: { cutoff: 12000, resonance: 1.0, reverb: 0.16, release: 0.85 },
+  epiano: { cutoff: 9000, resonance: 1.2, reverb: 0.24, release: 1.05 },
+  bass: { cutoff: 1800, resonance: 2.8, reverb: 0.04, release: 0.3 },
+  synth: { cutoff: 6500, resonance: 2.2, reverb: 0.22, release: 0.65 },
+  organ: { cutoff: 8500, resonance: 1.0, reverb: 0.2, release: 0.25 },
+  pad: { cutoff: 4200, resonance: 1.5, reverb: 0.42, release: 1.8 },
 };
-
-// 16-шаговые драм-паттерны для джема в Свободном режиме
-const DRUM_PATTERNS: Record<
-  DrumPatternId,
-  { kick: number[]; snare: number[]; hat: number[]; defaultBpm: number }
-> = {
-  lofi: {
-    kick: [1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0],
-    snare: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
-    hat: [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0],
-    defaultBpm: 82,
-  },
-  house: {
-    kick: [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0],
-    snare: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
-    hat: [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0],
-    defaultBpm: 122,
-  },
-  funk: {
-    kick: [1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0],
-    snare: [0, 0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 0, 0],
-    hat: [1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 0, 1, 1],
-    defaultBpm: 104,
-  },
-  rock: {
-    kick: [1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0],
-    snare: [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
-    hat: [1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0],
-    defaultBpm: 112,
-  },
-};
-
-export function getDefaultDrumBpm(pattern: DrumPatternId): number {
-  return DRUM_PATTERNS[pattern].defaultBpm;
-}
 
 class AudioEngine {
   private initialized = false;
@@ -63,16 +28,10 @@ class AudioEngine {
   private metroHigh: Tone.Synth | null = null;
   private metroLow: Tone.Synth | null = null;
 
-  // Драм-луп синтезаторы
-  private drumGain: Tone.Gain | null = null;
-  private kickSynth: Tone.MembraneSynth | null = null;
-  private snareSynth: Tone.NoiseSynth | null = null;
-  private hatSynth: Tone.NoiseSynth | null = null;
-  private drumTimer: number | null = null;
-  private drumStep = 0;
-  private drumPattern: DrumPatternId = 'lofi';
-  private drumBpm = 82;
-  private drumPlaying = false;
+  // Лёгкий метроном для Свободной игры (без задержек и тяжёлых синтов)
+  private freeMetroTimer: number | null = null;
+  private freeMetroBeat = 0;
+  private freeMetroPlaying = false;
 
   private currentPreset: InstrumentPreset = 'piano';
   private soundParams: SoundParams = { ...PRESET_DEFAULT_PARAMS.piano };
@@ -104,7 +63,7 @@ class AudioEngine {
         wet: 1,
       });
       this.userReverb = new Tone.Freeverb({
-        roomSize: 0.72,
+        roomSize: 0.68,
         dampening: 3200,
         wet: this.soundParams.reverb,
       });
@@ -128,37 +87,15 @@ class AudioEngine {
 
       this.metroHigh = new Tone.Synth({
         oscillator: { type: 'sine' },
-        envelope: { attack: 0.002, decay: 0.06, sustain: 0, release: 0.05 },
+        envelope: { attack: 0.002, decay: 0.055, sustain: 0, release: 0.04 },
       }).connect(this.masterLimiter);
       this.metroHigh.volume.value = -8;
 
       this.metroLow = new Tone.Synth({
         oscillator: { type: 'sine' },
-        envelope: { attack: 0.002, decay: 0.05, sustain: 0, release: 0.04 },
+        envelope: { attack: 0.002, decay: 0.045, sustain: 0, release: 0.035 },
       }).connect(this.masterLimiter);
       this.metroLow.volume.value = -12;
-
-      // Драм-машина для Свободной игры
-      this.drumGain = new Tone.Gain(0.45).connect(this.masterLimiter);
-      this.kickSynth = new Tone.MembraneSynth({
-        pitchDecay: 0.04,
-        octaves: 6,
-        envelope: { attack: 0.002, decay: 0.28, sustain: 0.01, release: 0.2 },
-      }).connect(this.drumGain);
-
-      const snareFilter = new Tone.Filter(1800, 'bandpass').connect(this.drumGain);
-      this.snareSynth = new Tone.NoiseSynth({
-        noise: { type: 'white' },
-        envelope: { attack: 0.002, decay: 0.14, sustain: 0, release: 0.06 },
-      }).connect(snareFilter);
-      this.snareSynth.volume.value = -4;
-
-      const hatFilter = new Tone.Filter(7500, 'highpass').connect(this.drumGain);
-      this.hatSynth = new Tone.NoiseSynth({
-        noise: { type: 'white' },
-        envelope: { attack: 0.001, decay: 0.045, sustain: 0, release: 0.02 },
-      }).connect(hatFilter);
-      this.hatSynth.volume.value = -11;
 
       this.initialized = true;
     })();
@@ -269,7 +206,6 @@ class AudioEngine {
   setPitchBend(norm: number): void {
     this.pitchBendNorm = Math.max(-1, Math.min(1, norm));
     if (this.initialized && this.userSynth) {
-      // ±2 полутона (±200 центов)
       this.userSynth.set({ detune: this.pitchBendNorm * 200 });
     }
   }
@@ -312,6 +248,14 @@ class AudioEngine {
     this.userSynth.triggerRelease(midiToFreq(midi), Tone.now());
   }
 
+  async playChordPreview(midis: number[], durationSec = 0.85): Promise<void> {
+    await this.ensureStarted();
+    if (!this.userSynth) return;
+    const now = Tone.now();
+    const freqs = midis.map((m) => midiToFreq(m));
+    this.userSynth.triggerAttackRelease(freqs, durationSec, now, 0.9);
+  }
+
   playUserNoteDuration(midi: number, durationSec: number): void {
     if (!this.initialized || !this.userSynth) return;
     this.userSynth.triggerAttackRelease(
@@ -341,54 +285,29 @@ class AudioEngine {
     }
   }
 
-  // Управление встроенным драм-лупом (Свободная игра)
-  async startDrumLoop(
-    pattern: DrumPatternId,
-    bpm: number,
-    onStep?: (step: number) => void
-  ): Promise<void> {
+  // Лёгкий метроном для Свободной игры (только 1 тик на долю — без нагрузки и задержек)
+  async startFreeMetronome(bpm: number): Promise<void> {
     await this.ensureStarted();
-    this.drumPattern = pattern;
-    this.drumBpm = Math.max(60, Math.min(160, bpm));
-    this.drumPlaying = true;
-    this.drumStep = 0;
+    this.stopFreeMetronome();
+    this.freeMetroPlaying = true;
+    this.freeMetroBeat = 0;
 
-    if (this.drumTimer !== null) {
-      window.clearInterval(this.drumTimer);
-    }
-
-    const triggerStep = () => {
-      if (!this.drumPlaying) return;
-      const p = DRUM_PATTERNS[this.drumPattern];
-      const step = this.drumStep % 16;
-      const now = Tone.now();
-      if (p.kick[step] && this.kickSynth) {
-        this.kickSynth.triggerAttackRelease('C1', '8n', now, 0.95);
-      }
-      if (p.snare[step] && this.snareSynth) {
-        this.snareSynth.triggerAttackRelease('16n', now, 0.75);
-      }
-      if (p.hat[step] && this.hatSynth) {
-        this.hatSynth.triggerAttackRelease('32n', now, 0.45);
-      }
-      onStep?.(step);
-      this.drumStep = (step + 1) % 16;
+    const clampedBpm = Math.max(50, Math.min(180, bpm));
+    const tick = () => {
+      if (!this.freeMetroPlaying) return;
+      this.playMetronomeClick(this.freeMetroBeat % 4 === 0);
+      this.freeMetroBeat = (this.freeMetroBeat + 1) % 4;
     };
 
-    triggerStep();
-    const stepMs = (60 / this.drumBpm / 4) * 1000;
-    this.drumTimer = window.setInterval(triggerStep, stepMs);
+    tick();
+    this.freeMetroTimer = window.setInterval(tick, (60 / clampedBpm) * 1000);
   }
 
-  updateDrumPattern(pattern: DrumPatternId): void {
-    this.drumPattern = pattern;
-  }
-
-  stopDrumLoop(): void {
-    this.drumPlaying = false;
-    if (this.drumTimer !== null) {
-      window.clearInterval(this.drumTimer);
-      this.drumTimer = null;
+  stopFreeMetronome(): void {
+    this.freeMetroPlaying = false;
+    if (this.freeMetroTimer !== null) {
+      window.clearInterval(this.freeMetroTimer);
+      this.freeMetroTimer = null;
     }
   }
 

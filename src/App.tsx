@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Eye,
   FolderOpen,
   Headphones,
   Keyboard,
@@ -16,7 +17,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { audioEngine, getDefaultDrumBpm, PRESET_DEFAULT_PARAMS } from './audio/audioEngine';
+import { audioEngine, PRESET_DEFAULT_PARAMS } from './audio/audioEngine';
 import { FallingNotesCanvas } from './components/FallingNotesCanvas';
 import {
   ccValueToParam,
@@ -30,7 +31,6 @@ import { ResultModal } from './components/ResultModal';
 import { RotaryKnob } from './components/RotaryKnob';
 import { webMidi, type MidiDeviceInfo } from './midi/webMidi';
 import type {
-  DrumPatternId,
   InstrumentPreset,
   LearnTargetKey,
   MidiCcMapping,
@@ -53,6 +53,7 @@ import {
   midiToRuName,
   PC_KEY_TO_MIDI,
 } from './utils/notes';
+import type { ScaleChordPad } from './utils/scales';
 
 const STORAGE_KEY = 'piano-jonny-scores-v2';
 const CC_STORAGE_KEY = 'piano-jonny-cc-v2';
@@ -68,9 +69,9 @@ const DEFAULT_CC_MAPPING: MidiCcMapping = {
 
 const MODE_HINTS: Record<PracticeMode, string> = {
   listen: 'Прослушать — программа сама играет партию и подсвечивает клавиши, чтобы ты её запомнил.',
-  wait: 'Ожидание — ноты ждут на линии удара, пока ты нажмёшь правильную клавишу. Лишние нажатия снижают точность.',
-  play: 'В потоке (строгий) — играй в ритм! Учитываются попадания, время нажатия, длительность удержания и промахи.',
-  free: 'Свободная игра — джем с битом, подсветкой гамм, аккордами и крутилками Launchkey. Клавиатура следует за Octave −/+.',
+  wait: 'Ожидание — до старта подсвечены все клавиши мелодии для разминки. После Старта ноты ждут нажатия.',
+  play: 'В потоке (строгий) — играй в ритм! Учитываются попадания, тайминг, удержание ноты и промахи.',
+  free: 'Свободная игра — гаммы со ступенями 1–7, аккорды на RGB-пэдах, крутилки Launchkey и лёгкий метроном.',
 };
 
 const JUDGEMENT_STYLE: Record<TimingJudgement, { text: string; cls: string }> = {
@@ -147,6 +148,7 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [speed, setSpeed] = useState<number>(1.0);
   const [metronomeOn, setMetronomeOn] = useState<boolean>(true);
+  const [keepKeyMapDuringPlay, setKeepKeyMapDuringPlay] = useState<boolean>(false);
   const [countdownText, setCountdownText] = useState<string | null>(null);
 
   // Loop A-B
@@ -154,16 +156,15 @@ export default function App() {
   const [loopStartBar, setLoopStartBar] = useState<number>(1);
   const [loopEndBar, setLoopEndBar] = useState<number>(4);
 
-  // Launchkey hardware state (Octave auto-follow, Pitch, Mod, Scale, Drum loop)
+  // Launchkey hardware state (Octave auto-follow, Pitch, Mod, Scale, Free Metronome, Chord Preview)
   const [freeOctaveOffset, setFreeOctaveOffset] = useState<number>(0);
   const [pitchBend, setPitchBend] = useState<number>(0);
   const [modWheel, setModWheel] = useState<number>(0);
-  const [scaleId, setScaleId] = useState<string>('none');
+  const [scaleId, setScaleId] = useState<string>('a_minor');
+  const [activePreviewChord, setActivePreviewChord] = useState<ScaleChordPad | null>(null);
 
-  const [drumPlaying, setDrumPlaying] = useState<boolean>(false);
-  const [drumPattern, setDrumPattern] = useState<DrumPatternId>('lofi');
-  const [drumBpm, setDrumBpm] = useState<number>(82);
-  const [drumStep, setDrumStep] = useState<number>(0);
+  const [freeMetroOn, setFreeMetroOn] = useState<boolean>(false);
+  const [freeMetroBpm, setFreeMetroBpm] = useState<number>(96);
 
   // Audio, Presets, Sound Knobs & MIDI CC
   const [preset, setPreset] = useState<InstrumentPreset>('piano');
@@ -209,9 +210,8 @@ export default function App() {
   const ccMappingRef = useRef(ccMapping);
   const learningTargetRef = useRef(learningTarget);
   const freeOctaveRef = useRef(freeOctaveOffset);
-  const drumPlayingRef = useRef(drumPlaying);
-  const drumPatternRef = useRef(drumPattern);
-  const drumBpmRef = useRef(drumBpm);
+  const freeMetroOnRef = useRef(freeMetroOn);
+  const freeMetroBpmRef = useRef(freeMetroBpm);
 
   const hitIdsRef = useRef<Set<string>>(new Set());
   const skippedIdsRef = useRef<Set<string>>(new Set());
@@ -231,6 +231,7 @@ export default function App() {
   const countdownTimerRef = useRef<number | null>(null);
   const judgementTimerRef = useRef<number | null>(null);
   const octaveTimerRef = useRef<number | null>(null);
+  const chordPreviewTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
@@ -260,42 +261,55 @@ export default function App() {
     freeOctaveRef.current = freeOctaveOffset;
   }, [freeOctaveOffset]);
   useEffect(() => {
-    drumPlayingRef.current = drumPlaying;
-  }, [drumPlaying]);
+    freeMetroOnRef.current = freeMetroOn;
+  }, [freeMetroOn]);
   useEffect(() => {
-    drumPatternRef.current = drumPattern;
-  }, [drumPattern]);
-  useEffect(() => {
-    drumBpmRef.current = drumBpm;
-  }, [drumBpm]);
+    freeMetroBpmRef.current = freeMetroBpm;
+  }, [freeMetroBpm]);
 
-  // Fit active track to 25 keys
-  const { activeNotes, octaveShift, foldedCount, bgNotes } = useMemo(() => {
-    if (!song) {
+  // Fit active track to 25 keys + compute «Карта клавиш» (used keys & starting key)
+  const { activeNotes, octaveShift, bgNotes, songUsedMidis, songFirstMidis } =
+    useMemo(() => {
+      if (!song) {
+        return {
+          activeNotes: [] as ParsedNote[],
+          octaveShift: 0,
+          foldedCount: 0,
+          bgNotes: [] as ParsedNote[],
+          songUsedMidis: new Set<number>(),
+          songFirstMidis: new Set<number>(),
+        };
+      }
+      const activeTrack = song.tracks.find((t) => t.index === activeTrackIndex) ?? song.tracks[0];
+      const fitted = activeTrack
+        ? fitNotesTo25Keys(activeTrack.notes)
+        : { fittedNotes: [], octaveShift: 0, foldedCount: 0 };
+
+      const used = new Set<number>();
+      for (const n of fitted.fittedNotes) used.add(n.midi);
+
+      const first = new Set<number>();
+      if (fitted.fittedNotes.length > 0) {
+        const firstTime = fitted.fittedNotes[0].time;
+        for (const n of fitted.fittedNotes) {
+          if (Math.abs(n.time - firstTime) < 0.04) first.add(n.midi);
+        }
+      }
+
+      const bg = song.tracks
+        .filter((t) => t.index !== activeTrack?.index && !t.isDrum)
+        .flatMap((t) => t.notes)
+        .sort((a, b) => a.time - b.time);
+
       return {
-        activeNotes: [] as ParsedNote[],
-        octaveShift: 0,
-        foldedCount: 0,
-        bgNotes: [] as ParsedNote[],
+        activeNotes: fitted.fittedNotes,
+        octaveShift: fitted.octaveShift,
+        foldedCount: fitted.foldedCount,
+        bgNotes: bg,
+        songUsedMidis: used,
+        songFirstMidis: first,
       };
-    }
-    const activeTrack = song.tracks.find((t) => t.index === activeTrackIndex) ?? song.tracks[0];
-    const fitted = activeTrack
-      ? fitNotesTo25Keys(activeTrack.notes)
-      : { fittedNotes: [], octaveShift: 0, foldedCount: 0 };
-
-    const bg = song.tracks
-      .filter((t) => t.index !== activeTrack?.index && !t.isDrum)
-      .flatMap((t) => t.notes)
-      .sort((a, b) => a.time - b.time);
-
-    return {
-      activeNotes: fitted.fittedNotes,
-      octaveShift: fitted.octaveShift,
-      foldedCount: fitted.foldedCount,
-      bgNotes: bg,
-    };
-  }, [song, activeTrackIndex]);
+    }, [song, activeTrackIndex]);
 
   const activeNotesRef = useRef(activeNotes);
   const bgNotesRef = useRef(bgNotes);
@@ -330,6 +344,16 @@ export default function App() {
     }
     return s;
   }, [activeNotes, expectedNoteIds]);
+
+  const previewChordMidis = useMemo(() => {
+    const s = new Set<number>();
+    if (!activePreviewChord) return s;
+    const shift = freeOctaveOffset * 12;
+    for (const m of activePreviewChord.midis) {
+      s.add(m + shift);
+    }
+    return s;
+  }, [activePreviewChord, freeOctaveOffset]);
 
   const detectedChord = useMemo(() => detectChord(activeUserNotes), [activeUserNotes]);
 
@@ -378,40 +402,39 @@ export default function App() {
     audioEngine.setModWheel(val);
   }, []);
 
-  // Drum loop helpers
-  const toggleDrumLoop = useCallback(async () => {
-    if (drumPlayingRef.current) {
-      audioEngine.stopDrumLoop();
-      setDrumPlaying(false);
-      drumPlayingRef.current = false;
+  // Trigger chord RGB pad (highlight keys + play preview)
+  const handleTriggerChordPad = useCallback((chord: ScaleChordPad) => {
+    setActivePreviewChord(chord);
+    const shift = freeOctaveRef.current * 12;
+    const shifted = chord.midis.map((m) => m + shift);
+    audioEngine.playChordPreview(shifted, 0.9);
+
+    if (chordPreviewTimerRef.current) {
+      window.clearTimeout(chordPreviewTimerRef.current);
+    }
+    chordPreviewTimerRef.current = window.setTimeout(() => {
+      setActivePreviewChord(null);
+    }, 2400);
+  }, []);
+
+  // Zero-lag Free Play Metronome
+  const toggleFreeMetro = useCallback(async () => {
+    if (freeMetroOnRef.current) {
+      audioEngine.stopFreeMetronome();
+      setFreeMetroOn(false);
+      freeMetroOnRef.current = false;
     } else {
-      setDrumPlaying(true);
-      drumPlayingRef.current = true;
-      await audioEngine.startDrumLoop(drumPatternRef.current, drumBpmRef.current, (step) => {
-        setDrumStep(step);
-      });
+      setFreeMetroOn(true);
+      freeMetroOnRef.current = true;
+      await audioEngine.startFreeMetronome(freeMetroBpmRef.current);
     }
   }, []);
 
-  const handleChangeDrumPattern = useCallback(async (nextPattern: DrumPatternId) => {
-    setDrumPattern(nextPattern);
-    drumPatternRef.current = nextPattern;
-    const nextBpm = getDefaultDrumBpm(nextPattern);
-    setDrumBpm(nextBpm);
-    drumBpmRef.current = nextBpm;
-    audioEngine.updateDrumPattern(nextPattern);
-    if (drumPlayingRef.current) {
-      await audioEngine.startDrumLoop(nextPattern, nextBpm, (step) => setDrumStep(step));
-    }
-  }, []);
-
-  const handleChangeDrumBpm = useCallback(async (nextBpm: number) => {
-    setDrumBpm(nextBpm);
-    drumBpmRef.current = nextBpm;
-    if (drumPlayingRef.current) {
-      await audioEngine.startDrumLoop(drumPatternRef.current, nextBpm, (step) =>
-        setDrumStep(step)
-      );
+  const handleChangeFreeMetroBpm = useCallback(async (nextBpm: number) => {
+    setFreeMetroBpm(nextBpm);
+    freeMetroBpmRef.current = nextBpm;
+    if (freeMetroOnRef.current) {
+      await audioEngine.startFreeMetronome(nextBpm);
     }
   }, []);
 
@@ -581,7 +604,6 @@ export default function App() {
       pressedMidiRef.current.add(midi);
       setActiveUserNotes(new Set(pressedMidiRef.current));
 
-      // Авто-следование экранной клавиатуры за Octave −/+ в Свободном режиме
       if (modeRef.current === 'free') {
         const curMin = LAUNCHKEY_MIN_MIDI + freeOctaveRef.current * 12;
         const curMax = curMin + 24;
@@ -594,7 +616,6 @@ export default function App() {
         }
         setOctaveWarning(null);
       } else {
-        // В режимах тренировки предупреждаем, если на Launchkey сдвинута октава
         if (midi < LAUNCHKEY_MIN_MIDI || midi > LAUNCHKEY_MAX_MIDI) {
           const noteName = midiToRuName(midi, true);
           setOctaveWarning(
@@ -609,7 +630,6 @@ export default function App() {
 
       await audioEngine.ensureStarted();
 
-      // Защита от залипания при быстром первом нажатии
       if (!pressedMidiRef.current.has(midi)) {
         return;
       }
@@ -780,7 +800,7 @@ export default function App() {
 
   const togglePlayPause = useCallback(() => {
     if (modeRef.current === 'free') {
-      toggleDrumLoop();
+      toggleFreeMetro();
       return;
     }
     if (countdownTimerRef.current) {
@@ -795,7 +815,7 @@ export default function App() {
     } else {
       startPlayback();
     }
-  }, [startPlayback, toggleDrumLoop]);
+  }, [startPlayback, toggleFreeMetro]);
 
   const togglePlayRef = useRef(togglePlayPause);
   useEffect(() => {
@@ -824,7 +844,6 @@ export default function App() {
         return;
       }
 
-      // Физическая кнопка Play на Launchkey (по умолчанию CC 115, срабатывает на нажатии value > 0)
       if (cc === ccMappingRef.current.playToggle && value > 0) {
         togglePlayRef.current();
         return;
@@ -886,7 +905,6 @@ export default function App() {
       });
   }, []);
 
-  // Сброс всех нот при потере фокуса окна
   useEffect(() => {
     const onBlur = () => releaseAllRef.current();
     const onVis = () => {
@@ -1124,7 +1142,7 @@ export default function App() {
     return () => cancelAnimationFrame(rafId);
   }, [isPlaying, mode, finishSongWithResult, computeLiveAccuracy]);
 
-  // PC Keyboard fallback + Space (Старт/Пауза) + Escape (Сброс звука)
+  // PC Keyboard fallback + Space + Escape
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (
@@ -1173,10 +1191,13 @@ export default function App() {
 
   const currentBest = song ? scores[selectedFilename || song.title] : undefined;
   const activeOctaveOffset = mode === 'free' ? freeOctaveOffset : 0;
+  // Показываем «карту клавиш» до старта мелодии автоматически, или всегда если включена кнопка
+  const showSongKeyMap =
+    mode !== 'free' && ((!isPlaying && currentTime < 0.05) || keepKeyMapDuringPlay);
 
   return (
     <div
-      className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden"
+      className="h-screen w-screen flex flex-col bg-[#0a0a0c] text-neutral-100 overflow-hidden"
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragging(true);
@@ -1191,32 +1212,32 @@ export default function App() {
         }
       }}
     >
-      {/* Верхняя панель */}
-      <header className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2 bg-slate-900 border-b border-slate-800">
+      {/* Верхняя аппаратная панель в стиле Novation (матовый чёрный) */}
+      <header className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2 bg-[#111114] border-b border-[#24242b]">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center shadow-md shadow-indigo-600/30">
-              <Music className="w-4 h-4 text-white" />
+            <div className="w-8 h-8 rounded-md bg-[#1a1a20] border border-emerald-500/50 flex items-center justify-center shadow-[0_0_12px_rgba(34,197,94,0.2)]">
+              <Music className="w-4 h-4 text-emerald-400" />
             </div>
             <div>
-              <h1 className="text-sm font-bold tracking-tight leading-none text-white">
+              <h1 className="text-sm font-black tracking-wider uppercase leading-none text-white">
                 Piano Jonny
               </h1>
-              <span className="text-[11px] text-slate-400">Launchkey Mini MK3</span>
+              <span className="text-[10px] font-mono text-neutral-400">LAUNCHKEY MINI MK3</span>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 ml-1">
-            <div className="flex items-center bg-slate-800 border border-slate-700 rounded-lg px-2 py-1">
-              <FolderOpen className="w-3.5 h-3.5 text-amber-400 mr-1.5 shrink-0" />
+            <div className="flex items-center bg-[#18181d] border border-[#2c2c35] rounded-md px-2 py-1">
+              <FolderOpen className="w-3.5 h-3.5 text-emerald-400 mr-1.5 shrink-0" />
               <select
                 value={selectedFilename}
                 onChange={(e) => selectMidiFromLibrary(e.target.value)}
-                className="bg-transparent text-xs text-slate-100 focus:outline-none max-w-[160px] sm:max-w-[230px] cursor-pointer"
+                className="bg-transparent text-xs text-neutral-100 focus:outline-none max-w-[160px] sm:max-w-[240px] cursor-pointer"
               >
                 {midiFiles.length === 0 && <option value="">Папка midi/ пуста</option>}
                 {midiFiles.map((f) => (
-                  <option key={f.filename} value={f.filename} className="bg-slate-900">
+                  <option key={f.filename} value={f.filename} className="bg-[#121216]">
                     {f.name}
                   </option>
                 ))}
@@ -1225,15 +1246,15 @@ export default function App() {
             <button
               onClick={fetchMidiList}
               title="Обновить список из папки midi/"
-              className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 cursor-pointer"
+              className="p-1.5 rounded-md bg-[#18181d] hover:bg-[#23232b] border border-[#2c2c35] text-neutral-300 cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
             </button>
             <label
               title="Открыть свой .mid файл"
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-200 cursor-pointer"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#18181d] hover:bg-[#23232b] border border-[#2c2c35] text-xs text-neutral-200 cursor-pointer"
             >
-              <Upload className="w-3.5 h-3.5 text-sky-400" />
+              <Upload className="w-3.5 h-3.5 text-neutral-300" />
               <span className="hidden sm:inline">Загрузить .mid</span>
               <input
                 type="file"
@@ -1250,15 +1271,15 @@ export default function App() {
 
         <div className="flex items-center gap-2">
           {currentBest && mode !== 'free' && (
-            <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300">
+            <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/35 text-xs text-emerald-400 font-mono">
               <span>Рекорд: {currentBest.bestAccuracy}%</span>
             </div>
           )}
 
-          <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1">
+          <div className="flex items-center gap-1.5 bg-[#18181d] border border-[#2c2c35] rounded-md px-2.5 py-1">
             <Keyboard
               className={`w-3.5 h-3.5 ${
-                midiDevices.length > 0 ? 'text-emerald-400' : 'text-slate-400'
+                midiDevices.length > 0 ? 'text-emerald-400' : 'text-neutral-500'
               }`}
             />
             {midiDevices.length > 0 ? (
@@ -1268,16 +1289,16 @@ export default function App() {
                   setSelectedDeviceId(e.target.value);
                   webMidi.selectDevice(e.target.value);
                 }}
-                className="bg-transparent text-xs text-emerald-300 focus:outline-none max-w-[155px] cursor-pointer"
+                className="bg-transparent text-xs text-emerald-400 focus:outline-none max-w-[155px] cursor-pointer"
               >
                 {midiDevices.map((d) => (
-                  <option key={d.id} value={d.id} className="bg-slate-900 text-slate-100">
+                  <option key={d.id} value={d.id} className="bg-[#121216] text-neutral-100">
                     {d.name}
                   </option>
                 ))}
               </select>
             ) : (
-              <span className="text-xs text-slate-400">
+              <span className="text-xs text-neutral-400">
                 {midiWarning ? 'Нет Web MIDI' : 'Тест: клавиши ПК / мышь'}
               </span>
             )}
@@ -1285,10 +1306,10 @@ export default function App() {
 
           <button
             onClick={() => setShowAudioPanel((v) => !v)}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs cursor-pointer transition-colors ${
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs cursor-pointer transition-colors ${
               showAudioPanel
-                ? 'bg-indigo-600 border-indigo-500 text-white'
-                : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                ? 'bg-white border-white text-black font-bold'
+                : 'bg-[#18181d] hover:bg-[#23232b] border-[#2c2c35] text-neutral-200'
             }`}
           >
             <Sliders className="w-3.5 h-3.5" />
@@ -1301,7 +1322,7 @@ export default function App() {
           <button
             onClick={releaseAllUserNotes}
             title="Сбросить все звучащие ноты (Esc)"
-            className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-600/80 border border-slate-700 text-slate-300 hover:text-white cursor-pointer transition-colors"
+            className="p-1.5 rounded-md bg-[#18181d] hover:bg-rose-600/80 border border-[#2c2c35] text-neutral-300 hover:text-white cursor-pointer transition-colors"
           >
             <VolumeX className="w-3.5 h-3.5" />
           </button>
@@ -1309,7 +1330,7 @@ export default function App() {
       </header>
 
       {/* Панель управления тренировкой и режимами */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-slate-900/70 border-b border-slate-800 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[#141418] border-b border-[#24242b] text-xs">
         <div className="flex flex-wrap items-center gap-2">
           {mode !== 'free' && (
             <>
@@ -1317,7 +1338,7 @@ export default function App() {
                 onClick={togglePlayPause}
                 disabled={!song}
                 title="Старт / Пауза (Пробел или кнопка Play на Launchkey)"
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white font-semibold cursor-pointer transition-colors"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-black font-bold cursor-pointer transition-colors"
               >
                 {isPlaying || countdownText ? (
                   <>
@@ -1334,7 +1355,7 @@ export default function App() {
                 onClick={() => resetPlaybackState(loopRangeSec ? loopRangeSec[0] : 0)}
                 disabled={!song}
                 title="В начало"
-                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 cursor-pointer"
+                className="p-1.5 rounded-md bg-[#1c1c22] hover:bg-[#26262f] border border-[#2e2e38] text-neutral-300 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
@@ -1342,7 +1363,7 @@ export default function App() {
           )}
 
           {/* 4 режима */}
-          <div className="flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+          <div className="flex rounded-md bg-[#1c1c22] p-0.5 border border-[#2c2c35]">
             {(
               [
                 ['listen', 'Прослушать'],
@@ -1360,16 +1381,16 @@ export default function App() {
                     isPlayingRef.current = false;
                     audioEngine.releaseAll();
                   } else {
-                    if (drumPlayingRef.current) {
-                      audioEngine.stopDrumLoop();
-                      setDrumPlaying(false);
-                      drumPlayingRef.current = false;
+                    if (freeMetroOnRef.current) {
+                      audioEngine.stopFreeMetronome();
+                      setFreeMetroOn(false);
+                      freeMetroOnRef.current = false;
                     }
                     resetPlaybackState(loopRangeSec ? loopRangeSec[0] : 0);
                   }
                 }}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-md font-medium cursor-pointer transition-colors ${
-                  mode === m ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:text-white'
+                className={`flex items-center gap-1 px-2.5 py-1 rounded font-semibold cursor-pointer transition-colors ${
+                  mode === m ? 'bg-white text-black' : 'text-neutral-400 hover:text-white'
                 }`}
               >
                 {m === 'free' && <Sparkles className="w-3 h-3" />}
@@ -1378,10 +1399,9 @@ export default function App() {
             ))}
           </div>
 
-          {/* Выбор партии (чистые названия: Мелодия / Бас / Аккорды) */}
           {mode !== 'free' && song && song.tracks.length > 0 && (
-            <div className="flex items-center gap-1.5 bg-slate-800 border border-slate-700 rounded-lg px-2 py-1">
-              <span className="text-slate-400">Партия:</span>
+            <div className="flex items-center gap-1.5 bg-[#1c1c22] border border-[#2c2c35] rounded-md px-2 py-1">
+              <span className="text-neutral-400">Партия:</span>
               <select
                 value={activeTrackIndex}
                 onChange={(e) => {
@@ -1391,10 +1411,10 @@ export default function App() {
                   if (tr) applyPreset(tr.recommendedPreset, true);
                   resetPlaybackState(0);
                 }}
-                className="bg-transparent text-slate-100 font-medium focus:outline-none cursor-pointer"
+                className="bg-transparent text-white font-medium focus:outline-none cursor-pointer"
               >
                 {song.tracks.map((t) => (
-                  <option key={t.index} value={t.index} className="bg-slate-900">
+                  <option key={t.index} value={t.index} className="bg-[#121216]">
                     {t.name}
                   </option>
                 ))}
@@ -1404,25 +1424,25 @@ export default function App() {
 
           {mode !== 'free' && song && song.tracks.length > 1 && (
             <label
-              title="Воспроизводить остальные дорожки песни фоном (например, бас пока играешь мелодию)"
-              className="flex items-center gap-1.5 cursor-pointer select-none text-slate-300"
+              title="Воспроизводить остальные дорожки песни фоном"
+              className="flex items-center gap-1.5 cursor-pointer select-none text-neutral-300"
             >
               <input
                 type="checkbox"
                 checked={playBackgroundTracks}
                 onChange={(e) => setPlayBackgroundTracks(e.target.checked)}
-                className="accent-indigo-500"
+                className="accent-emerald-500"
               />
               <span>Минусовка</span>
             </label>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           {mode !== 'free' && (
             <>
               <div className="flex items-center gap-1.5">
-                <span className="text-slate-400">Темп:</span>
+                <span className="text-neutral-400">Темп:</span>
                 <input
                   type="range"
                   min={0.25}
@@ -1430,18 +1450,18 @@ export default function App() {
                   step={0.05}
                   value={speed}
                   onChange={(e) => setSpeed(Number(e.target.value))}
-                  className="w-20 accent-indigo-500 cursor-pointer"
+                  className="w-20 accent-emerald-400 cursor-pointer"
                 />
-                <span className="w-9 text-right font-mono text-slate-200">
+                <span className="w-9 text-right font-mono text-neutral-200">
                   {Math.round(speed * 100)}%
                 </span>
               </div>
 
-              <div className="flex items-center gap-1 bg-slate-800 border border-slate-700 rounded-lg px-2 py-0.5">
+              <div className="flex items-center gap-1 bg-[#1c1c22] border border-[#2c2c35] rounded-md px-2 py-0.5">
                 <button
                   onClick={() => setLoopEnabled((v) => !v)}
                   className={`flex items-center gap-1 py-0.5 px-1.5 rounded cursor-pointer ${
-                    loopEnabled ? 'text-indigo-400 font-semibold' : 'text-slate-400'
+                    loopEnabled ? 'text-emerald-400 font-semibold' : 'text-neutral-400'
                   }`}
                   title="Зациклить фрагмент по тактам"
                 >
@@ -1454,38 +1474,51 @@ export default function App() {
                   max={Math.max(1, (song?.barTimes.length ?? 2) - 1)}
                   value={loopStartBar}
                   onChange={(e) => setLoopStartBar(Math.max(1, Number(e.target.value)))}
-                  className="w-10 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-center text-slate-200"
+                  className="w-10 bg-[#101014] border border-[#2c2c35] rounded px-1 py-0.5 text-center text-neutral-200"
                 />
-                <span className="text-slate-500">–</span>
+                <span className="text-neutral-500">–</span>
                 <input
                   type="number"
                   min={1}
                   max={Math.max(1, (song?.barTimes.length ?? 2) - 1)}
                   value={loopEndBar}
                   onChange={(e) => setLoopEndBar(Math.max(loopStartBar, Number(e.target.value)))}
-                  className="w-10 bg-slate-900 border border-slate-700 rounded px-1 py-0.5 text-center text-slate-200"
+                  className="w-10 bg-[#101014] border border-[#2c2c35] rounded px-1 py-0.5 text-center text-neutral-200"
                 />
               </div>
 
               <button
                 onClick={() => setMetronomeOn((v) => !v)}
-                className={`px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                className={`px-2 py-1 rounded-md border cursor-pointer transition-colors ${
                   metronomeOn
                     ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                    : 'bg-slate-800 border-slate-700 text-slate-400'
+                    : 'bg-[#1c1c22] border-[#2c2c35] text-neutral-400'
                 }`}
               >
                 Метроном {metronomeOn ? 'Вкл' : 'Выкл'}
+              </button>
+
+              <button
+                onClick={() => setKeepKeyMapDuringPlay((v) => !v)}
+                title="Оставлять мягкую подсветку участвующих клавиш мелодии даже во время игры"
+                className={`flex items-center gap-1 px-2 py-1 rounded-md border cursor-pointer transition-colors ${
+                  keepKeyMapDuringPlay
+                    ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                    : 'bg-[#1c1c22] border-[#2c2c35] text-neutral-400 hover:text-neutral-200'
+                }`}
+              >
+                <Eye className="w-3 h-3" />
+                Карта клавиш
               </button>
             </>
           )}
 
           <button
             onClick={() => setShowLabels((v) => !v)}
-            className={`px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+            className={`px-2 py-1 rounded-md border cursor-pointer transition-colors ${
               showLabels
-                ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-                : 'bg-slate-800 border-slate-700 text-slate-400'
+                ? 'bg-white/10 border-neutral-500 text-white'
+                : 'bg-[#1c1c22] border-[#2c2c35] text-neutral-400'
             }`}
           >
             До Ре Ми
@@ -1494,11 +1527,11 @@ export default function App() {
       </div>
 
       {/* Подсказка режима + предупреждение об октаве */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1 bg-slate-950/90 border-b border-slate-900 text-[11px]">
-        <span className="text-slate-400">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-1 bg-[#0b0b0d] border-b border-[#1d1d23] text-[11px]">
+        <span className="text-neutral-400">
           {MODE_HINTS[mode]}
           {mode !== 'free' && (
-            <span className="text-slate-500 ml-2">(Пробел или Play на Launchkey — Старт/Пауза)</span>
+            <span className="text-neutral-500 ml-2">(Пробел или Play на Launchkey — Старт/Пауза)</span>
           )}
         </span>
 
@@ -1510,17 +1543,17 @@ export default function App() {
         )}
       </div>
 
-      {/* Выдвижная панель звука (с круглыми мини-энкодерами) */}
+      {/* Выдвижная панель звука (матовый чёрный Launchkey) */}
       {showAudioPanel && (
-        <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-2.5 bg-slate-900/95 border-b border-slate-800 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-2.5 bg-[#121216] border-b border-[#24242b] text-xs">
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex flex-wrap rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+            <div className="flex flex-wrap rounded-md bg-[#1a1a20] p-0.5 border border-[#2c2c35]">
               {(Object.keys(PRESET_LABELS) as InstrumentPreset[]).map((p) => (
                 <button
                   key={p}
                   onClick={() => applyPreset(p, false)}
                   className={`px-2 py-1 rounded cursor-pointer ${
-                    preset === p ? 'bg-indigo-600 text-white' : 'text-slate-300 hover:text-white'
+                    preset === p ? 'bg-white text-black font-bold' : 'text-neutral-300 hover:text-white'
                   }`}
                 >
                   {PRESET_LABELS[p]}
@@ -1529,8 +1562,8 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2">
-              <Headphones className="w-3.5 h-3.5 text-sky-400" />
-              <span className="text-slate-400">Моя игра:</span>
+              <Headphones className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="text-neutral-400">Моя игра:</span>
               <input
                 type="range"
                 min={0}
@@ -1538,13 +1571,13 @@ export default function App() {
                 step={0.05}
                 value={userVolume}
                 onChange={(e) => setUserVolume(Number(e.target.value))}
-                className="w-20 accent-sky-500 cursor-pointer"
+                className="w-20 accent-emerald-400 cursor-pointer"
               />
             </div>
 
             <div className="flex items-center gap-2">
-              <Volume2 className="w-3.5 h-3.5 text-indigo-400" />
-              <span className="text-slate-400">Минусовка:</span>
+              <Volume2 className="w-3.5 h-3.5 text-neutral-300" />
+              <span className="text-neutral-400">Минусовка:</span>
               <input
                 type="range"
                 min={0}
@@ -1552,7 +1585,7 @@ export default function App() {
                 step={0.05}
                 value={bgVolume}
                 onChange={(e) => setBgVolume(Number(e.target.value))}
-                className="w-20 accent-indigo-500 cursor-pointer"
+                className="w-20 accent-neutral-300 cursor-pointer"
               />
             </div>
           </div>
@@ -1560,10 +1593,10 @@ export default function App() {
           <div className="flex items-center gap-2">
             {(
               [
-                ['cutoff', 'Фильтр', '#38bdf8', (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}к` : `${Math.round(v)}`)],
-                ['resonance', 'Q', '#a78bfa', (v: number) => v.toFixed(1)],
-                ['reverb', 'Реверб', '#34d399', (v: number) => `${Math.round(v * 100)}%`],
-                ['release', 'Релиз', '#fbbf24', (v: number) => `${v.toFixed(1)}с`],
+                ['cutoff', 'Фильтр', '#22c55e', (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}к` : `${Math.round(v)}`)],
+                ['resonance', 'Q', '#f59e0b', (v: number) => v.toFixed(1)],
+                ['reverb', 'Реверб', '#38bdf8', (v: number) => `${Math.round(v * 100)}%`],
+                ['release', 'Релиз', '#e879f9', (v: number) => `${v.toFixed(1)}с`],
               ] as [SoundParamKey, string, string, (v: number) => string][]
             ).map(([key, label, color, fmt]) => (
               <RotaryKnob
@@ -1597,31 +1630,30 @@ export default function App() {
           learningTarget={learningTarget}
           onToggleLearn={(k) => setLearningTarget((prev) => (prev === k ? null : k))}
           detectedChord={detectedChord}
+          activePreviewChord={activePreviewChord}
+          onTriggerChordPad={handleTriggerChordPad}
           lastCcInfo={lastCcInfo}
           scaleId={scaleId}
           onChangeScale={setScaleId}
-          drumPlaying={drumPlaying}
-          drumPattern={drumPattern}
-          drumBpm={drumBpm}
-          drumStep={drumStep}
-          onToggleDrum={toggleDrumLoop}
-          onChangeDrumPattern={handleChangeDrumPattern}
-          onChangeDrumBpm={handleChangeDrumBpm}
+          freeMetroOn={freeMetroOn}
+          freeMetroBpm={freeMetroBpm}
+          onToggleFreeMetro={toggleFreeMetro}
+          onChangeFreeMetroBpm={handleChangeFreeMetroBpm}
         />
       ) : (
         <>
           {song && (
-            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-1 bg-slate-950 border-b border-slate-900 text-[11px] text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-1 bg-[#0e0e11] border-b border-[#1f1f26] text-[11px] text-neutral-400">
               <div className="flex items-center gap-3">
-                <span className="font-semibold text-slate-200">{song.title}</span>
+                <span className="font-semibold text-white">{song.title}</span>
                 <span>{song.bpm} BPM</span>
+                <span className="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/25">
+                  Клавиш в партии: {songUsedMidis.size}
+                </span>
                 {octaveShift !== 0 && (
-                  <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300">
+                  <span className="px-1.5 py-0.5 rounded bg-white/5 text-neutral-300">
                     Авто-сдвиг: {octaveShift > 0 ? `+${octaveShift}` : octaveShift} окт.
                   </span>
-                )}
-                {foldedCount > 0 && (
-                  <span className="text-amber-400/90">({foldedCount} нот умещено в 2 октавы)</span>
                 )}
               </div>
 
@@ -1634,7 +1666,7 @@ export default function App() {
                     </strong>
                   </span>
                   <span>
-                    Серия: <strong className="text-sky-400">×{liveCombo}</strong>
+                    Серия: <strong className="text-white">×{liveCombo}</strong>
                   </span>
                   {liveWrongPresses > 0 && (
                     <span>
@@ -1655,7 +1687,7 @@ export default function App() {
                     const t = Number(e.target.value);
                     resetPlaybackState(t);
                   }}
-                  className="w-full accent-indigo-500 cursor-pointer h-1"
+                  className="w-full accent-emerald-400 cursor-pointer h-1"
                 />
                 <span className="font-mono w-12 text-right">
                   {Math.floor(currentTime)}с/{Math.ceil(song.duration)}с
@@ -1664,9 +1696,9 @@ export default function App() {
             </div>
           )}
 
-          {/* Водопад падающих нот с точно выровненным левым полем w-24 под панель Launchkey */}
+          {/* Водопад падающих нот с выровненным левым полем w-24 под Launchkey */}
           <div className="relative flex-1 flex min-h-0">
-            <div className="hidden sm:flex flex-col items-center justify-end pb-4 gap-2 w-24 bg-slate-950 border-r border-slate-900 shrink-0 text-[10px] text-slate-500 px-2 text-center">
+            <div className="hidden sm:flex flex-col items-center justify-end pb-4 gap-2 w-24 bg-[#0d0d10] border-r border-[#222229] shrink-0 text-[10px] text-neutral-500 px-2 text-center">
               <span className="inline-flex items-center gap-1 text-emerald-400">
                 <span className="w-2 h-2 rounded-full bg-emerald-400" /> Точно
               </span>
@@ -1695,7 +1727,7 @@ export default function App() {
               {liveJudgement && (
                 <div className="absolute bottom-5 left-1/2 -translate-x-1/2 pointer-events-none">
                   <div
-                    className={`px-3 py-1 rounded-full bg-slate-950/85 border border-slate-800 text-sm font-black tracking-wide shadow-lg ${JUDGEMENT_STYLE[liveJudgement].cls}`}
+                    className={`px-3 py-1 rounded-full bg-black/90 border border-[#2c2c35] text-sm font-black tracking-wide shadow-lg ${JUDGEMENT_STYLE[liveJudgement].cls}`}
                   >
                     {JUDGEMENT_STYLE[liveJudgement].text}
                   </div>
@@ -1703,8 +1735,8 @@ export default function App() {
               )}
 
               {countdownText && (
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none bg-slate-950/40">
-                  <div className="text-7xl font-black text-amber-400 drop-shadow-[0_0_25px_rgba(245,158,11,0.7)] animate-pulse">
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none bg-black/45">
+                  <div className="text-7xl font-black text-emerald-400 drop-shadow-[0_0_25px_rgba(34,197,94,0.7)] animate-pulse">
                     {countdownText}
                   </div>
                 </div>
@@ -1712,7 +1744,7 @@ export default function App() {
             </div>
 
             {isDragging && (
-              <div className="absolute inset-0 z-30 bg-indigo-950/80 border-2 border-dashed border-indigo-400 flex items-center justify-center">
+              <div className="absolute inset-0 z-30 bg-black/85 border-2 border-dashed border-emerald-400 flex items-center justify-center">
                 <div className="text-lg font-bold text-white">
                   Отпусти .mid файл, чтобы загрузить его
                 </div>
@@ -1728,6 +1760,10 @@ export default function App() {
         expectedNotes={mode === 'free' ? new Set() : expectedMidiSet}
         playbackNotes={mode === 'free' ? new Set() : playbackNotes}
         feedbackNotes={mode === 'free' ? {} : feedbackNotes}
+        previewChordMidis={mode === 'free' ? previewChordMidis : undefined}
+        songUsedMidis={songUsedMidis}
+        songFirstMidis={songFirstMidis}
+        showSongKeyMap={showSongKeyMap}
         showLabels={showLabels}
         octaveOffset={activeOctaveOffset}
         canShiftOctave={mode === 'free'}

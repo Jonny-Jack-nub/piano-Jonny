@@ -70,8 +70,8 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // Фон
-    ctx.fillStyle = '#090d16';
+    // Фон (матовый чёрный Launchkey)
+    ctx.fillStyle = '#09090b';
     ctx.fillRect(0, 0, width, height);
 
     // Вертикальные направляющие по белым клавишам и лёгкая подсветка чёрных полос
@@ -79,14 +79,14 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
       const x = (k.xPercent / 100) * width;
       const w = (k.widthPercent / 100) * width;
       if (!k.isBlack) {
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(x, 0);
         ctx.lineTo(x, height);
         ctx.stroke();
       } else {
-        ctx.fillStyle = 'rgba(2, 6, 23, 0.45)';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
         ctx.fillRect(x, 0, w, height);
       }
     }
@@ -101,7 +101,7 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
       const clampTop = Math.max(0, yTop);
       const clampBot = Math.min(height, yBottom);
       if (clampBot > clampTop) {
-        ctx.fillStyle = 'rgba(99, 102, 241, 0.09)';
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.08)';
         ctx.fillRect(0, clampTop, width, clampBot - clampTop);
       }
     }
@@ -140,8 +140,8 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
       const barH = Math.max(16, note.duration * pxPerSec - 2);
       const yTop = yBottom - barH;
 
-      let fill = layout.isBlack ? '#8b5cf6' : '#38bdf8';
-      let border = layout.isBlack ? '#a78bfa' : '#7dd3fc';
+      let fill = layout.isBlack ? '#a855f7' : '#e4e4e7';
+      let border = layout.isBlack ? '#c084fc' : '#ffffff';
 
       if (shortHoldNoteIds.has(note.id)) {
         fill = '#eab308';

@@ -6,8 +6,6 @@ export type SoundParamKey = 'cutoff' | 'resonance' | 'reverb' | 'release';
 
 export type LearnTargetKey = SoundParamKey | 'playToggle';
 
-export type DrumPatternId = 'lofi' | 'house' | 'funk' | 'rock';
-
 export interface SoundParams {
   cutoff: number; // 200..16000 Hz
   resonance: number; // 0.5..14 Q

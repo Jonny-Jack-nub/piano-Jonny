@@ -27,8 +27,8 @@ export const ResultModal: React.FC<ResultModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+      <div className="bg-[#121216] border border-[#2c2c35] rounded-2xl max-w-md w-full p-6 shadow-2xl">
         <div className="flex items-start justify-between mb-4">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
@@ -102,14 +102,14 @@ export const ResultModal: React.FC<ResultModalProps> = ({
         <div className="flex gap-3 mt-5">
           <button
             onClick={onRetry}
-            className="flex-1 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors"
           >
             <RotateCcw className="w-4 h-4" />
             Повторить
           </button>
           <button
             onClick={onClose}
-            className="bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold py-2.5 px-4 rounded-xl cursor-pointer transition-colors"
+            className="bg-[#1e1e24] hover:bg-[#2a2a32] text-neutral-200 font-semibold py-2.5 px-4 rounded-xl cursor-pointer transition-colors"
           >
             Закрыть
           </button>
